@@ -43,7 +43,7 @@ jobs:
           if [ "$SNORT" = latest ]; then SNORT=$(gh api repos/snort3/snort3/releases/latest --jq .tag_name); fi
           [[ "$DAQ" =~ ^v[0-9.]+-[0-9]+$ ]]
           [[ "$SNORT" =~ ^[a-zA-Z0-9._-]+$ ]]
-          ML=$(git ls-remote https://github.com/snort3/libml.git HEAD | cut -f1)
+          ML=0e9247c074330d6df0703ffa78e5a2a32854fb4c
           [[ "$ML" =~ ^[0-9a-f]{40}$ ]]
           echo "daq=$DAQ" >> "$GITHUB_OUTPUT"
           echo "snort=$SNORT" >> "$GITHUB_OUTPUT"
@@ -66,10 +66,10 @@ jobs:
           jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
           changed=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
             if gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json; then
-              if cmp -s versions.lock.json /tmp/previous-lock.json; then changed=false; fi
+              if cmp -s versions.lock.json /tmp/previous-lock.json; then changed=false; echo "Unchanged validated inputs; skipping build and publication"; fi
             fi
           fi
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
