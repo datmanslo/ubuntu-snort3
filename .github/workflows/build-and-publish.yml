@@ -12,7 +12,7 @@ on:
         description: Snort tag or latest
         default: latest
   schedule:
-    - cron: '41 6 * * *'
+    - cron: '17 */6 * * *'
 permissions:
   contents: read
 concurrency:
@@ -25,7 +25,12 @@ jobs:
       daq: ${{ steps.refs.outputs.daq }}
       snort: ${{ steps.refs.outputs.snort }}
       ml: ${{ steps.refs.outputs.ml }}
+      commit: ${{ steps.refs.outputs.commit }}
+      base: ${{ steps.refs.outputs.base }}
+      fingerprint: ${{ steps.refs.outputs.fingerprint }}
+      changed: ${{ steps.refs.outputs.changed }}
     steps:
+      - uses: actions/checkout@v4
       - id: refs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,8 +47,30 @@ jobs:
           echo "daq=$DAQ" >> "$GITHUB_OUTPUT"
           echo "snort=$SNORT" >> "$GITHUB_OUTPUT"
           echo "ml=$ML" >> "$GITHUB_OUTPUT"
+          COMMIT=$(gh api "repos/snort3/snort3/commits/$SNORT" --jq .sha)
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          BASE=$(docker buildx imagetools inspect ubuntu:26.04 | awk '/^Digest:/ {print $2; exit}')
+          [[ "$BASE" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
+          FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json; then
+              if cmp -s versions.lock.json /tmp/previous-lock.json; then changed=false; fi
+            fi
+          fi
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "base=@$BASE" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resolved-versions
+          path: versions.lock.json
   build:
     needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +93,8 @@ jobs:
             SNORT_VERSION=${{ needs.resolve.outputs.snort }}
             LIBDAQ_RELEASE=${{ needs.resolve.outputs.daq }}
             LIBML_VERSION=${{ needs.resolve.outputs.ml }}
+            SNORT_COMMIT=${{ needs.resolve.outputs.commit }}
+            BASE_DIGEST=${{ needs.resolve.outputs.base }}
           cache-from: type=gha,scope=snort-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=snort-${{ matrix.arch }}
       - name: Validate runtime
@@ -134,6 +163,10 @@ jobs:
           pattern: deb-*
           path: packages
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: resolved-versions
+          path: packages
       - name: Publish and verify Debian assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -149,9 +182,9 @@ jobs:
             test -s "build-info-$arch.txt"
             grep -Fx "repository_commit=$GITHUB_SHA" "build-info-$arch.txt"
           done
-          sha256sum *.deb build-info-*.txt > SHA256SUMS
+          sha256sum *.deb build-info-*.txt versions.lock.json > SHA256SUMS
           tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt SHA256SUMS
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt versions.lock.json SHA256SUMS
           mkdir verified
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
           cmp SHA256SUMS verified/SHA256SUMS

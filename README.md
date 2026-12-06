@@ -157,3 +157,7 @@ For information/documentation regarding Snort3 see the [official Snort Website](
 ## LibDAQ integration
 
 CI resolves a regular LibDAQ release once and installs verified architecture-specific Debian packages. Local builds default to a pinned release. Runtime contains only the DAQ runtime and modules, with a compatibility symlink for /usr/local/lib/daq. CI runs native amd64 and arm64 builds and unit tests, then publishes the exact validated images as a combined manifest. Scheduled builds check for updated dependencies. Roll back by selecting a previous LIBDAQ_RELEASE or pulling an earlier combined image tag. Live inline testing, signed provenance and vulnerability gates remain follow-up work.
+
+## Upstream tracking
+
+CI checks every six hours and skips scheduled builds when the resolved version manifest matches the latest release. The manifest records Snort tag and commit, LibDAQ release, LibML commit, Ubuntu manifest digest, repository commit and OpenAppID version. It is published with the Debian assets and covered by SHA256SUMS. Compatibility transformations are scoped to Snort 3.13.2.0; newer releases must pass the same mandatory tests without them. LibML HEAD remains the tracking policy pending selection of a stable release policy.
