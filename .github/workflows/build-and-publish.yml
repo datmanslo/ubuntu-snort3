@@ -67,10 +67,17 @@ jobs:
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
           changed=true
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-            if gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json; then
-              if cmp -s versions.lock.json /tmp/previous-lock.json; then changed=false; echo "Unchanged validated inputs; skipping build and publication"; fi
-            fi
+            releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | select(any(.assets[]; .name == "versions.lock.json")) | .tag_name')
+            while IFS= read -r previous; do
+              [ -n "$previous" ] || continue
+              rm -f /tmp/previous-lock.json
+              gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json
+              if cmp -s versions.lock.json /tmp/previous-lock.json; then
+                changed=false
+                echo "Unchanged validated inputs; skipping build and publication (release $previous)"
+                break
+              fi
+            done <<< "$releases"
           fi
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "base=@$BASE" >> "$GITHUB_OUTPUT"
@@ -108,7 +115,7 @@ jobs:
             SNORT_COMMIT=${{ needs.resolve.outputs.commit }}
             BASE_DIGEST=${{ needs.resolve.outputs.base }}
           cache-from: type=gha,scope=snort-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=snort-${{ matrix.arch }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=snort-{0},ignore-error=true', matrix.arch) || '' }}
       - name: Validate runtime
         run: |
           docker run --rm snort-validation:local --version
@@ -135,7 +142,7 @@ jobs:
           path: image.tar.gz
   publish:
     needs: [resolve, build]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: needs.resolve.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -165,7 +172,7 @@ jobs:
 
   release-deb:
     needs: [resolve, build, publish]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: needs.resolve.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -196,7 +203,16 @@ jobs:
           done
           sha256sum *.deb build-info-*.txt versions.lock.json > SHA256SUMS
           tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt versions.lock.json SHA256SUMS
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          if [ "$existing" = false ]; then
+            echo "::error::Release $tag already published; refusing to overwrite"
+            exit 1
+          elif [ "$existing" = true ]; then
+            echo "Resuming existing draft $tag; replacing only draft assets"
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.deb build-info-*.txt versions.lock.json SHA256SUMS
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt versions.lock.json SHA256SUMS
+          fi
           mkdir verified
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
           cmp SHA256SUMS verified/SHA256SUMS
