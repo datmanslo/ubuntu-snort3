@@ -128,6 +128,9 @@ RUN git clone https://github.com/snort3/snort3.git && \
     else \
         git describe --tags --always > /tmp/snort_version.txt; \
     fi && \
+    if grep -Fq 'REQUIRE(entries[&otn->sigInfo].elapsed.count() == root_elapsed.count());' src/detection/detection_options.cc; then \
+        sed -i 's/elapsed.count() == root_elapsed.count()/elapsed == root_elapsed/' src/detection/detection_options.cc; \
+    fi && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
