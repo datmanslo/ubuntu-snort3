@@ -17,7 +17,31 @@ docker cp "$cid:/usr/local/." "$root/usr/local/"
 test -L "$root/usr/local/lib/daq"
 deps=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (= \${Version})\n" libdaq3 libdaq3-modules')
 # System libraries use Ubuntu security-update-compatible minimum versions.
-system=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (>= \${Version})\n" libc6 libstdc++6 libgcc-s1 libdumbnet1 libhwloc15 libhyperscan5 libmnl0 libnuma1 libpcre2-8-0 libpcap0.8t64 libsafec3 libssl3t64 libunwind8')
+system=$(docker run --rm --entrypoint sh snort-validation:local -ec '
+  # Resolve actual installed providers from the linked ELF libraries.
+  ldd /usr/local/bin/snort > /tmp/snort-package-ldd
+  ! grep -q "not found" /tmp/snort-package-ldd
+  {
+    printf "%s\n" libc6 libstdc++6 libgcc-s1 libmnl0
+    awk '\''$2 == "=>" && $3 ~ /^\/usr\/lib\// {print $3}'\'' /tmp/snort-package-ldd |
+    while IFS= read -r lib; do
+      owner=$(dpkg-query -S "$lib" 2>/dev/null || dpkg-query -S "$(readlink -f "$lib")")
+      printf "%s\n" "$owner" | sed "s/: .*//"
+    done
+  } | sort -u > /tmp/snort-package-owners
+  while IFS= read -r pkg; do
+    case "$pkg" in libdaq3|libdaq3:*) continue;; esac
+    status=$(dpkg-query -W -f="\${db:Status-Status}" "$pkg")
+    test "$status" = installed
+    ver=$(dpkg-query -W -f="\${Version}" "$pkg")
+    test -n "$ver"
+    dpkg --validate-version "$ver"
+    name=$(dpkg-query -W -f="\${Package}" "$pkg")
+    printf "%s (>= %s)\n" "$name" "$ver"
+  done < /tmp/snort-package-owners
+')
+test -n "$system"
+test -n "$deps"
 depends=$(printf '%s\n%s\n' "$deps" "$system" | paste -sd, -)
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
