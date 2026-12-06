@@ -2,20 +2,25 @@
 
 # Build arguments for base images
 ARG BUILDER_BASE=ubuntu
-ARG BUILDER_TAG=24.04
+ARG BUILDER_TAG=26.04
 ARG RUNTIME_BASE=${BUILDER_BASE}
 ARG RUNTIME_TAG=${BUILDER_TAG}
 
 # Version arguments with sensible defaults
 # Override these at build time: docker build --build-arg SNORT_VERSION=3.1.75.0
 ARG SNORT_VERSION=latest
-ARG LIBDAQ_VERSION=main
+ARG LIBDAQ_RELEASE=v3.0.29.0-10
 ARG LIBML_VERSION=main
 ARG ODP_VERSION=33380
 
 # ==============================================================================
 # Builder Stage - Compile Snort3 and dependencies
 # ==============================================================================
+FROM ${BUILDER_BASE}:${BUILDER_TAG} AS daq
+ARG LIBDAQ_RELEASE
+COPY scripts/fetch-daq.sh /fetch-daq.sh
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && sh /fetch-daq.sh "$LIBDAQ_RELEASE"
+
 FROM ${BUILDER_BASE}:${BUILDER_TAG} AS builder
 
 # OCI standard annotations
@@ -83,7 +88,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 # Build arguments passed to this stage
 ARG SNORT_VERSION
-ARG LIBDAQ_VERSION
+ARG LIBDAQ_RELEASE
 ARG LIBML_VERSION
 ARG ODP_VERSION
 ARG PREFIX_DIR=/usr/local
@@ -105,16 +110,7 @@ RUN git clone https://github.com/snort3/libml.git && \
 # ==============================================================================
 # Build libdaq (Data Acquisition library)
 # ==============================================================================
-WORKDIR /tmp/daq_src
-RUN git clone https://github.com/snort3/libdaq.git && \
-    cd libdaq && \
-    if [ "${LIBDAQ_VERSION}" != "main" ] && [ "${LIBDAQ_VERSION}" != "latest" ]; then \
-        git checkout "${LIBDAQ_VERSION}"; \
-    fi && \
-    ./bootstrap && \
-    ./configure --prefix="${PREFIX_DIR}" && \
-    make -j$(nproc --ignore=1) install && \
-    ldconfig
+RUN --mount=from=daq,source=/packages,target=/packages apt-get update && apt-get install -y /packages/*.deb && pkg-config --modversion libdaq
 
 # ==============================================================================
 # Build Snort3
@@ -140,11 +136,13 @@ RUN git clone https://github.com/snort3/snort3.git && \
         --disable-gdb \
         --enable-shell \
         --enable-tsc-clock \
+        --enable-unit-tests \
+        --enable-hardened-build \
         --disable-static-daq \
         --disable-docs \
         --enable-large-pcap && \
     cd build && \
-    make -j$(nproc --ignore=1) install
+    make -j$(nproc --ignore=1) && ctest --output-on-failure --no-tests=error && make install
 
 # ==============================================================================
 # Download and install OpenAppID
@@ -159,6 +157,8 @@ RUN wget "https://snort.org/downloads/openappid/${ODP_VERSION}" -O odp.tgz && \
 # Runtime Stage - Minimal image with only runtime dependencies
 # ==============================================================================
 FROM ${RUNTIME_BASE}:${RUNTIME_TAG}
+ARG SNORT_VERSION
+ARG LIBDAQ_RELEASE
 
 # OCI standard annotations
 # Note: When SNORT_VERSION=latest, the actual version is resolved during build
@@ -183,16 +183,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && \
     apt-get install -y --no-install-recommends \
         libdumbnet1 \
-        libflatbuffers2 \
         libhwloc15 \
         libhyperscan5 \
         libmnl0 \
         libnuma1 \
-        libpcre3 \
-        libpcap0.8 \
+        libpcre2-8-0 \
+        libpcap0.8t64 \
         libsafec3 \
-        libssl3 \
+        libssl3t64 \
         libunwind8
+
+RUN --mount=from=daq,source=/packages,target=/packages apt-get update && apt-get install -y /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb && rm -rf /var/lib/apt/lists/*
 
 # Copy compiled binaries and libraries from builder
 COPY --from=builder ${PREFIX_DIR}/etc ${PREFIX_DIR}/etc
@@ -204,7 +205,8 @@ COPY --from=builder ${PREFIX_DIR}/bin ${PREFIX_DIR}/bin
 COPY --from=builder /tmp/snort_version.txt ${PREFIX_DIR}/etc/snort/version.txt
 
 # Update dynamic linker cache
-RUN ldconfig
+RUN ldconfig && mkdir -p /usr/local/lib && ln -s "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(dpkg --print-architecture)" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" /usr/local/lib/daq && snort --version && snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/daq-list && cat /tmp/daq-list && for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/daq-list || exit 1; done
+COPY --from=daq /packages/build-info.txt /usr/local/etc/snort/libdaq-build-info.txt
 
 # Snort runs as the entrypoint
 ENTRYPOINT ["/usr/local/bin/snort"]

@@ -28,11 +28,11 @@ docker build \
 - `SNORT_VERSION` - Snort3 version/tag (default: `latest`)
   - When set to `latest`, the build automatically resolves to the most recent release tag
   - The actual version is stored in `/usr/local/etc/snort/version.txt`
-- `LIBDAQ_VERSION` - libdaq version/tag (default: `main`)
+- `LIBDAQ_RELEASE` - versioned libdaq-builder release (default: `v3.0.29.0-10`)
 - `LIBML_VERSION` - libml version/tag (default: `main`)
 - `ODP_VERSION` - OpenAppID version number (default: `33380`)
-- `BUILDER_BASE` / `BUILDER_TAG` - Builder base image (default: `ubuntu:24.04`)
-- `RUNTIME_BASE` / `RUNTIME_TAG` - Runtime base image (default: `ubuntu:24.04`)
+- `BUILDER_BASE` / `BUILDER_TAG` - Builder base image (default: `ubuntu:26.04`)
+- `RUNTIME_BASE` / `RUNTIME_TAG` - Runtime base image (default: `ubuntu:26.04`)
 
 **Access the builder stage (for debugging):**
 ```bash
@@ -153,3 +153,7 @@ You can manually trigger a build with custom parameters:
 ## Snort3 Usage and Documentation
 
 For information/documentation regarding Snort3 see the [official Snort Website](https://snort.org/snort3)
+
+## LibDAQ integration
+
+CI resolves a regular LibDAQ release once and installs verified architecture-specific Debian packages. Local builds default to a pinned release. Runtime contains only the DAQ runtime and modules, with a compatibility symlink for /usr/local/lib/daq. CI runs native amd64 and arm64 builds and unit tests, then publishes the exact validated images as a combined manifest. Scheduled builds check for updated dependencies. Roll back by selecting a previous LIBDAQ_RELEASE or pulling an earlier combined image tag. Live inline testing, signed provenance and vulnerability gates remain follow-up work.
