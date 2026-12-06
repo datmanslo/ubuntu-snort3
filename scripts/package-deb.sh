@@ -62,11 +62,11 @@ printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\n
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
 # Fresh container: fetch and verify the same LibDAQ release before installing.
-docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" ubuntu:26.04 sh -ec '
+docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" -e LIBDAQ_CHECKSUM_SHA256="${LIBDAQ_CHECKSUM_SHA256:?}" "ubuntu:26.04${BASE_DIGEST:?}" sh -ec '
   test "$(dpkg --print-architecture)" = "$ARCH"
   apt-get update
   apt-get install -y --no-install-recommends curl ca-certificates
-  sh /fetch-daq.sh "$DAQ"
+  sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
   snort --version
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules

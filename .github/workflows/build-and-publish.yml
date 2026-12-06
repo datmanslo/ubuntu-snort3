@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       daq: ${{ steps.refs.outputs.daq }}
+      daq_checksum: ${{ steps.refs.outputs.daq_checksum }}
       snort: ${{ steps.refs.outputs.snort }}
       ml: ${{ steps.refs.outputs.ml }}
       commit: ${{ steps.refs.outputs.commit }}
@@ -45,6 +46,9 @@ jobs:
           [[ "$SNORT" =~ ^[a-zA-Z0-9._-]+$ ]]
           ML=0e9247c074330d6df0703ffa78e5a2a32854fb4c
           [[ "$ML" =~ ^[0-9a-f]{40}$ ]]
+          DAQ_CHECKSUM=$(gh api "repos/datmanslo/libdaq-builder/releases/tags/$DAQ" --jq '.assets[] | select(.name == "SHA256SUMS") | .digest')
+          [[ "$DAQ_CHECKSUM" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "daq_checksum=${DAQ_CHECKSUM#sha256:}" >> "$GITHUB_OUTPUT"
           echo "daq=$DAQ" >> "$GITHUB_OUTPUT"
           echo "snort=$SNORT" >> "$GITHUB_OUTPUT"
           echo "ml=$ML" >> "$GITHUB_OUTPUT"
@@ -63,7 +67,7 @@ jobs:
           done
           echo "Ubuntu manifest: $BASE"
           [[ "$BASE" =~ ^sha256:[0-9a-f]{64}$ ]]
-          jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
+          jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg daq_checksum "$DAQ_CHECKSUM" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libdaq_checksum_digest:$daq_checksum,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
           changed=true
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -111,6 +115,7 @@ jobs:
           build-args: |
             SNORT_VERSION=${{ needs.resolve.outputs.snort }}
             LIBDAQ_RELEASE=${{ needs.resolve.outputs.daq }}
+            LIBDAQ_CHECKSUM_SHA256=${{ needs.resolve.outputs.daq_checksum }}
             LIBML_VERSION=${{ needs.resolve.outputs.ml }}
             SNORT_COMMIT=${{ needs.resolve.outputs.commit }}
             BASE_DIGEST=${{ needs.resolve.outputs.base }}
@@ -126,6 +131,8 @@ jobs:
           SNORT: ${{ needs.resolve.outputs.snort }}
           DAQ: ${{ needs.resolve.outputs.daq }}
           ML: ${{ needs.resolve.outputs.ml }}
+          LIBDAQ_CHECKSUM_SHA256: ${{ needs.resolve.outputs.daq_checksum }}
+          BASE_DIGEST: ${{ needs.resolve.outputs.base }}
         run: bash scripts/package-deb.sh ${{ matrix.arch }} "$SNORT" "$DAQ" "$ML"
       - uses: actions/upload-artifact@v4
         with:

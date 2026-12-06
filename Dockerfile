@@ -20,8 +20,9 @@ ARG ODP_VERSION=33380
 # ==============================================================================
 FROM ${BUILDER_BASE}:${BUILDER_TAG}${BASE_DIGEST} AS daq
 ARG LIBDAQ_RELEASE
+ARG LIBDAQ_CHECKSUM_SHA256
 COPY scripts/fetch-daq.sh /fetch-daq.sh
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && sh /fetch-daq.sh "$LIBDAQ_RELEASE"
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && sh /fetch-daq.sh "$LIBDAQ_RELEASE" "$LIBDAQ_CHECKSUM_SHA256"
 
 FROM ${BUILDER_BASE}:${BUILDER_TAG}${BASE_DIGEST} AS builder
 
