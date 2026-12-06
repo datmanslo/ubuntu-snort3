@@ -12,7 +12,7 @@ ARG SNORT_VERSION=latest
 ARG SNORT_COMMIT=
 ARG BASE_DIGEST=
 ARG LIBDAQ_RELEASE=v3.0.29.0-10
-ARG LIBML_VERSION=main
+ARG LIBML_VERSION=0e9247c074330d6df0703ffa78e5a2a32854fb4c
 ARG ODP_VERSION=33380
 
 # ==============================================================================
@@ -119,6 +119,7 @@ RUN --mount=from=daq,source=/packages,target=/packages apt-get update && apt-get
 # ==============================================================================
 ARG SNORT_COMMIT
 COPY scripts/apply-patches.sh /apply-patches.sh
+COPY patches/ /patches/
 WORKDIR /tmp/snort_src
 RUN git clone https://github.com/snort3/snort3.git && \
     cd snort3 && \
@@ -134,7 +135,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     else \
         git describe --tags --always > /tmp/snort_version.txt; \
     fi && \
-    if [ "${SNORT_VERSION}" = 3.13.2.0 ]; then bash /apply-patches.sh; fi && \
+    bash /apply-patches.sh "$(cat /tmp/snort_version.txt)" && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
