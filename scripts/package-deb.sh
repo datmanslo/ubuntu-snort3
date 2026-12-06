@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+arch=$1
+snort=$2
+daq=$3
+ml=$4
+test "$(dpkg --print-architecture)" = "$arch"
+version="${snort#v}-1+ubuntu26.04.${GITHUB_RUN_NUMBER}"
+dpkg --validate-version "$version"
+mkdir -p packages
+root=$(mktemp -d)
+cid=$(docker create snort-validation:local)
+trap 'docker rm -f "$cid" >/dev/null; rm -rf "$root"' EXIT
+mkdir -p "$root/usr/local" "$root/DEBIAN"
+docker cp "$cid:/usr/local/." "$root/usr/local/"
+# DAQ is supplied by its own packages; retain the runtime lookup symlink.
+test -L "$root/usr/local/lib/daq"
+deps=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (= \${Version})\n" libdaq3 libdaq3-modules')
+# System libraries use Ubuntu security-update-compatible minimum versions.
+system=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (>= \${Version})\n" libc6 libstdc++6 libgcc-s1 libdumbnet1 libhwloc15 libhyperscan5 libmnl0 libnuma1 libpcre2-8-0 libpcap0.8t64 libsafec3 libssl3t64 libunwind8')
+depends=$(printf '%s\n%s\n' "$deps" "$system" | paste -sd, -)
+cat > "$root/DEBIAN/control" <<EOF
+Package: snort3
+Version: $version
+Architecture: $arch
+Maintainer: datmanslo <47718948+datmanslo@users.noreply.github.com>
+Section: net
+Priority: optional
+Depends: $depends
+Description: Snort 3 network intrusion detection and prevention system
+ Built and tested natively for Ubuntu 26.04.
+EOF
+printf '#!/bin/sh\nset -e\nldconfig\n' > "$root/DEBIAN/postinst"
+cp "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
+mkdir -p "$root/usr/share/doc/snort3"
+printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\narchitecture=%s\ndistro=ubuntu-26.04\nworkflow_run=%s\n' "$GITHUB_SHA" "$snort" "$daq" "$ml" "$arch" "$GITHUB_RUN_ID" > "$root/usr/share/doc/snort3/build-info.txt"
+cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
+dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
+# Fresh container: fetch and verify the same LibDAQ release before installing.
+docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" ubuntu:26.04 sh -ec '
+  test "$(dpkg --print-architecture)" = "$ARCH"
+  apt-get update
+  apt-get install -y --no-install-recommends curl ca-certificates
+  sh /fetch-daq.sh "$DAQ"
+  apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
+  snort --version
+  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  cat /tmp/modules
+  for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
+  ldd /usr/local/bin/snort > /tmp/ldd
+  cat /tmp/ldd
+  ! grep -q "not found" /tmp/ldd
+  ! dpkg-query -W libdaq3-dev
+'

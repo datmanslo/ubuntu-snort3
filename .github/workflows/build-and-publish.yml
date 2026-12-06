@@ -73,6 +73,17 @@ jobs:
           docker run --rm snort-validation:local --version
           docker run --rm snort-validation:local --daq-dir /usr/local/lib/daq --daq-list
           docker run --rm --entrypoint sh snort-validation:local -ec 'ldd /usr/local/bin/snort > /tmp/ldd; cat /tmp/ldd; ! grep -q "not found" /tmp/ldd; ! dpkg-query -W libdaq3-dev'
+      - name: Build and clean-install Debian package
+        env:
+          SNORT: ${{ needs.resolve.outputs.snort }}
+          DAQ: ${{ needs.resolve.outputs.daq }}
+          ML: ${{ needs.resolve.outputs.ml }}
+        run: bash scripts/package-deb.sh ${{ matrix.arch }} "$SNORT" "$DAQ" "$ML"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: packages/
+          if-no-files-found: error
       - name: Export validated image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: docker save snort-validation:local | gzip -1 > image.tar.gz
@@ -110,3 +121,43 @@ jobs:
           done
           docker buildx imagetools create -t "$repo:$tag" -t "$repo:$SNORT" -t "$repo:latest" "$repo:$tag-amd64" "$repo:$tag-arm64"
           docker buildx imagetools inspect "$repo:$tag"
+
+  release-deb:
+    needs: [resolve, build, publish]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: packages
+          merge-multiple: true
+      - name: Publish and verify Debian assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNORT: ${{ needs.resolve.outputs.snort }}
+          DAQ: ${{ needs.resolve.outputs.daq }}
+        run: |
+          set -euo pipefail
+          cd packages
+          for arch in amd64 arm64; do
+            files=(snort3_*_"$arch".deb)
+            test "${#files[@]}" = 1
+            test "$(dpkg-deb -f "${files[0]}" Architecture)" = "$arch"
+            test -s "build-info-$arch.txt"
+            grep -Fx "repository_commit=$GITHUB_SHA" "build-info-$arch.txt"
+          done
+          sha256sum *.deb build-info-*.txt > SHA256SUMS
+          tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt SHA256SUMS
+          mkdir verified
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
+          cmp SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          mkdir published
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir published
+          cmp SHA256SUMS published/SHA256SUMS
+          (cd published && sha256sum -c SHA256SUMS)
