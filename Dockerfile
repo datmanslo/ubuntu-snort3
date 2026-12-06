@@ -137,6 +137,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     sed -i '/#define TO_TICKS(t) (t)$/a\#define DURA_MAX UINT64_MAX' src/time/clock_defs.h && \
     sed -i '/#define TO_TICKS(t) (t.count())$/a\#define DURA_MAX hr_duration::max()' src/time/clock_defs.h && \
     sed -i 's/hr_duration::max()/DURA_MAX/g' src/profiler/time_profiler.cc && \
+    printf '\nif (USE_TSC_CLOCK)\n    target_sources(flow_test PRIVATE ../../time/tsc_clock.cc)\n    target_sources(survivor_flow_data_test PRIVATE ../../time/tsc_clock.cc)\nendif()\n' >> src/flow/test/CMakeLists.txt && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
