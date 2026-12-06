@@ -31,6 +31,7 @@ jobs:
       changed: ${{ steps.refs.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
       - id: refs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,9 +48,20 @@ jobs:
           echo "daq=$DAQ" >> "$GITHUB_OUTPUT"
           echo "snort=$SNORT" >> "$GITHUB_OUTPUT"
           echo "ml=$ML" >> "$GITHUB_OUTPUT"
-          COMMIT=$(gh api "repos/snort3/snort3/commits/$SNORT" --jq .sha)
+          echo "Resolving Snort commit for $SNORT"
+          COMMIT=$(gh api "repos/snort3/snort3/commits/$SNORT" --jq .sha) || { echo "::error::Snort commit resolution failed"; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          BASE=$(docker buildx imagetools inspect ubuntu:26.04 | awk '/^Digest:/ {print $2; exit}')
+          echo "Resolving Ubuntu manifest"
+          for attempt in 1 2 3; do
+            if docker buildx imagetools inspect ubuntu:26.04 --format '{{json .Manifest}}' > /tmp/ubuntu-manifest.json; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::Ubuntu registry inspection failed"; exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          BASE=$(jq -er '.digest' /tmp/ubuntu-manifest.json)
+          for arch in amd64 arm64; do
+            jq -e --arg arch "$arch" 'any(.manifests[]; .platform.os == "linux" and .platform.architecture == $arch)' /tmp/ubuntu-manifest.json >/dev/null
+          done
+          echo "Ubuntu manifest: $BASE"
           [[ "$BASE" =~ ^sha256:[0-9a-f]{64}$ ]]
           jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
