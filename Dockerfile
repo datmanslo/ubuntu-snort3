@@ -151,7 +151,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
         --disable-docs \
         --enable-large-pcap && \
     cd build && \
-    make -j$(nproc --ignore=1) && ctest --output-on-failure --no-tests=error && make install
+    make -j$(nproc --ignore=1) && CTEST_OUTPUT_ON_FAILURE=1 make -j$(nproc --ignore=1) check && ctest --output-on-failure --no-tests=error && make install
 
 # ==============================================================================
 # Download and install OpenAppID
