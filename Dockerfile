@@ -139,6 +139,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     sed -i 's/hr_duration::max()/DURA_MAX/g' src/profiler/time_profiler.cc && \
     printf '\nif (USE_TSC_CLOCK)\n    target_sources(flow_test PRIVATE ../../time/tsc_clock.cc)\n    target_sources(survivor_flow_data_test PRIVATE ../../time/tsc_clock.cc)\nendif()\n' >> src/flow/test/CMakeLists.txt && \
     sed -i -e '/^void Field::print(/i\#ifdef REG_TEST' -e '/^void Field::print(/a\#endif' -e '/^bool HttpTestInput::finish(/i\#ifdef REG_TEST' -e '/^void HttpTestInput::scan(/a\#endif' src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc && \
+    printf '\nif (USE_TSC_CLOCK)\n    target_sources(service_state_test PRIVATE ../../../time/tsc_clock.cc)\nendif()\n' >> src/network_inspectors/appid/test/CMakeLists.txt && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
