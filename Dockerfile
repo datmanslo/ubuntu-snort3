@@ -133,6 +133,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     fi && \
     sed -i '/typedef uint64_t duration;/a\    using rep = uint64_t;' src/time/tsc_clock.h && \
     sed -i 's/ClockTraits<hr_clock>/ClockTraits<SnortClock>/g' src/latency/packet_latency.cc src/latency/rule_latency.cc && \
+    sed -i -e 's/ticks\.count()/TO_TICKS(ticks)/g' -e 's/(1_ticks)\.count()/TO_TICKS(1_ticks)/g' -e 's/stats\.elapsed\.count()/TO_TICKS(stats.elapsed)/g' -e 's/stats\.elapsed_match\.count()/TO_TICKS(stats.elapsed_match)/g' src/profiler/rule_profiler.cc && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
