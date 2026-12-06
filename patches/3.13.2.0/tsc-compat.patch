@@ -2,80 +2,56 @@ diff --git a/src/detection/detection_options.cc b/src/detection/detection_option
 --- a/src/detection/detection_options.cc
 +++ b/src/detection/detection_options.cc
 @@ -1274,7 +1274,7 @@
--    auto root_elapsed = root->state[0].elapsed;
--    delete root;
--
+     auto root_elapsed = root->state[0].elapsed;
+     delete root;
+ 
 -    REQUIRE(entries[&otn->sigInfo].elapsed.count() == root_elapsed.count());
--
--    delete otn;
--}
-+    auto root_elapsed = root->state[0].elapsed;
-+    delete root;
-+
 +    REQUIRE(entries[&otn->sigInfo].elapsed == root_elapsed);
-+
-+    delete otn;
-+}
+ 
+     delete otn;
+ }
 diff --git a/src/time/tsc_clock.h b/src/time/tsc_clock.h
 --- a/src/time/tsc_clock.h
 +++ b/src/time/tsc_clock.h
 @@ -38,6 +38,7 @@
--struct TscClock
--{
--    typedef uint64_t duration;
--    typedef uint64_t time_point;
--
--    static const bool is_steady = true;
-+struct TscClock
-+{
-+    typedef uint64_t duration;
+ struct TscClock
+ {
+     typedef uint64_t duration;
 +    using rep = uint64_t;
-+    typedef uint64_t time_point;
-+
-+    static const bool is_steady = true;
+     typedef uint64_t time_point;
+ 
+     static const bool is_steady = true;
 diff --git a/src/latency/packet_latency.cc b/src/latency/packet_latency.cc
 --- a/src/latency/packet_latency.cc
 +++ b/src/latency/packet_latency.cc
 @@ -312,7 +312,7 @@
--    { ++count; }
--};
--
+     { ++count; }
+ };
+ 
 -struct MockClock : public ClockTraits<hr_clock>
--{
--    static hr_time t;
--
-+    { ++count; }
-+};
-+
 +struct MockClock : public ClockTraits<SnortClock>
-+{
-+    static hr_time t;
-+
+ {
+     static hr_time t;
+ 
 diff --git a/src/latency/rule_latency.cc b/src/latency/rule_latency.cc
 --- a/src/latency/rule_latency.cc
 +++ b/src/latency/rule_latency.cc
 @@ -413,7 +413,7 @@
--    { ++count; }
--};
--
+     { ++count; }
+ };
+ 
 -struct MockClock : public ClockTraits<hr_clock>
--{
--    static hr_time t;
--
-+    { ++count; }
-+};
-+
 +struct MockClock : public ClockTraits<SnortClock>
-+{
-+    static hr_time t;
-+
+ {
+     static hr_time t;
+ 
 diff --git a/src/profiler/rule_profiler.cc b/src/profiler/rule_profiler.cc
 --- a/src/profiler/rule_profiler.cc
 +++ b/src/profiler/rule_profiler.cc
 @@ -418,221 +418,221 @@
--    SECTION( "avg_match" )
--    {
--        auto ticks = entry.avg_match();
+     SECTION( "avg_match" )
+     {
+         auto ticks = entry.avg_match();
 -        INFO( ticks.count() << " == " << (1_ticks).count() )
 -        CHECK( (ticks == 1_ticks) );
 -    }
@@ -291,12 +267,6 @@ diff --git a/src/profiler/rule_profiler.cc b/src/profiler/rule_profiler.cc
 -        }
 -
 -        INFO( "elapsed: " << stats.elapsed.count() )
--        CHECK( stats.elapsed == save.elapsed );
--        CHECK( stats.elapsed_match == save.elapsed_match );
--        CHECK( stats.checks == save.checks );
-+    SECTION( "avg_match" )
-+    {
-+        auto ticks = entry.avg_match();
 +        INFO( TO_TICKS(ticks) << " == " << TO_TICKS(1_ticks) )
 +        CHECK( (ticks == 1_ticks) );
 +    }
@@ -512,16 +482,16 @@ diff --git a/src/profiler/rule_profiler.cc b/src/profiler/rule_profiler.cc
 +        }
 +
 +        INFO( "elapsed: " << TO_TICKS(stats.elapsed) )
-+        CHECK( stats.elapsed == save.elapsed );
-+        CHECK( stats.elapsed_match == save.elapsed_match );
-+        CHECK( stats.checks == save.checks );
+         CHECK( stats.elapsed == save.elapsed );
+         CHECK( stats.elapsed_match == save.elapsed_match );
+         CHECK( stats.checks == save.checks );
 diff --git a/src/time/clock_defs.h b/src/time/clock_defs.h
 --- a/src/time/clock_defs.h
 +++ b/src/time/clock_defs.h
 @@ -27,20 +27,22 @@
--#define CLOCK_ZERO 0
--#define DURA_ZERO 0
--#define TO_TICKS(t) (t)
+ #define CLOCK_ZERO 0
+ #define DURA_ZERO 0
+ #define TO_TICKS(t) (t)
 -#define TO_USECS(t) (t)
 -#define TO_USECS_FROM_EPOCH(t) (t)
 -#define TO_NSECS(t) (t)
@@ -536,12 +506,6 @@ diff --git a/src/time/clock_defs.h b/src/time/clock_defs.h
 -#define CLOCK_ZERO 0_ticks
 -#define DURA_ZERO Clock::duration::zero()
 -#define TO_TICKS(t) (t.count())
--#define TO_USECS(t) (std::chrono::duration_cast<std::chrono::microseconds>(t).count())
--#define TO_USECS_FROM_EPOCH(t) (TO_USECS(t.time_since_epoch()))
--#define TO_NSECS(t) (std::chrono::duration_cast<std::chrono::nanoseconds>(t).count())
-+#define CLOCK_ZERO 0
-+#define DURA_ZERO 0
-+#define TO_TICKS(t) (t)
 +#define DURA_MAX UINT64_MAX
 +#define TO_USECS(t) (t)
 +#define TO_USECS_FROM_EPOCH(t) (t)
@@ -558,16 +522,16 @@ diff --git a/src/time/clock_defs.h b/src/time/clock_defs.h
 +#define DURA_ZERO Clock::duration::zero()
 +#define TO_TICKS(t) (t.count())
 +#define DURA_MAX hr_duration::max()
-+#define TO_USECS(t) (std::chrono::duration_cast<std::chrono::microseconds>(t).count())
-+#define TO_USECS_FROM_EPOCH(t) (TO_USECS(t.time_since_epoch()))
-+#define TO_NSECS(t) (std::chrono::duration_cast<std::chrono::nanoseconds>(t).count())
+ #define TO_USECS(t) (std::chrono::duration_cast<std::chrono::microseconds>(t).count())
+ #define TO_USECS_FROM_EPOCH(t) (TO_USECS(t.time_since_epoch()))
+ #define TO_NSECS(t) (std::chrono::duration_cast<std::chrono::nanoseconds>(t).count())
 diff --git a/src/profiler/time_profiler.cc b/src/profiler/time_profiler.cc
 --- a/src/profiler/time_profiler.cc
 +++ b/src/profiler/time_profiler.cc
 @@ -625,14 +625,14 @@
--TEST_CASE( "time context exclude", "[profiler][time_profiler]" )
--{
--    // NOTE: this test *may* fail if the time it takes to execute the exclude context is 0_ticks (unlikely)
+ TEST_CASE( "time context exclude", "[profiler][time_profiler]" )
+ {
+     // NOTE: this test *may* fail if the time it takes to execute the exclude context is 0_ticks (unlikely)
 -    TimeProfilerStats stats = { hr_duration::max(), 0 };
 -
 -    {
@@ -576,12 +540,6 @@ diff --git a/src/profiler/time_profiler.cc b/src/profiler/time_profiler.cc
 -    }
 -
 -    CHECK( stats.elapsed < hr_duration::max() );
--}
--
--#endif
-+TEST_CASE( "time context exclude", "[profiler][time_profiler]" )
-+{
-+    // NOTE: this test *may* fail if the time it takes to execute the exclude context is 0_ticks (unlikely)
 +    TimeProfilerStats stats = { DURA_MAX, 0 };
 +
 +    {
@@ -590,19 +548,16 @@ diff --git a/src/profiler/time_profiler.cc b/src/profiler/time_profiler.cc
 +    }
 +
 +    CHECK( stats.elapsed < DURA_MAX );
-+}
-+
-+#endif
+ }
+ 
+ #endif
 diff --git a/src/flow/test/CMakeLists.txt b/src/flow/test/CMakeLists.txt
 --- a/src/flow/test/CMakeLists.txt
 +++ b/src/flow/test/CMakeLists.txt
 @@ -52,3 +52,8 @@
--        flow_stubs.h
--        ../../sfip/sf_ip.cc
--)
-+        flow_stubs.h
-+        ../../sfip/sf_ip.cc
-+)
+         flow_stubs.h
+         ../../sfip/sf_ip.cc
+ )
 +
 +if (USE_TSC_CLOCK)
 +    target_sources(flow_test PRIVATE ../../time/tsc_clock.cc)
@@ -612,9 +567,9 @@ diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 --- a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 +++ b/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 @@ -71,71 +71,75 @@
--Field::Field(int32_t, const uint8_t*, bool)
--    : strt(nullptr), len(0), own_the_buffer(false) { }
--const Field Field::FIELD_NULL { HttpCommon::STAT_NO_SOURCE };
+ Field::Field(int32_t, const uint8_t*, bool)
+     : strt(nullptr), len(0), own_the_buffer(false) { }
+ const Field Field::FIELD_NULL { HttpCommon::STAT_NO_SOURCE };
 -void Field::print(FILE*, const char*) const { }
 -
 -HttpFlowData::HttpFlowData(snort::Flow*, HttpParaList const* params)
@@ -680,12 +635,6 @@ diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 -void HttpTestInput::reassemble(uint8_t**, unsigned&, unsigned&, unsigned&,
 -    uint32_t&, HttpCommon::SourceId, bool&) { }
 -void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
--
--bool HttpTestManager::show_scan = false;
--unsigned HttpTestManager::test_input = IN_NONE;
-+Field::Field(int32_t, const uint8_t*, bool)
-+    : strt(nullptr), len(0), own_the_buffer(false) { }
-+const Field Field::FIELD_NULL { HttpCommon::STAT_NO_SOURCE };
 +#ifdef REG_TEST
 +void Field::print(FILE*, const char*) const { }
 +#endif
@@ -755,19 +704,16 @@ diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 +    uint32_t&, HttpCommon::SourceId, bool&) { }
 +void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
 +#endif
-+
-+bool HttpTestManager::show_scan = false;
-+unsigned HttpTestManager::test_input = IN_NONE;
+ 
+ bool HttpTestManager::show_scan = false;
+ unsigned HttpTestManager::test_input = IN_NONE;
 diff --git a/src/network_inspectors/appid/test/CMakeLists.txt b/src/network_inspectors/appid/test/CMakeLists.txt
 --- a/src/network_inspectors/appid/test/CMakeLists.txt
 +++ b/src/network_inspectors/appid/test/CMakeLists.txt
 @@ -108,3 +108,7 @@
--)
--
--
-+)
-+
-+
+ )
+ 
+ 
 +
 +if (USE_TSC_CLOCK)
 +    target_sources(service_state_test PRIVATE ../../../time/tsc_clock.cc)
@@ -776,9 +722,9 @@ diff --git a/src/flow/test/flow_test.cc b/src/flow/test/flow_test.cc
 --- a/src/flow/test/flow_test.cc
 +++ b/src/flow/test/flow_test.cc
 @@ -348,15 +348,15 @@
--    flow->flowstats.client_pkts = 3;
--    flow->flowstats.server_pkts = 3;
--
+     flow->flowstats.client_pkts = 3;
+     flow->flowstats.server_pkts = 3;
+ 
 -    flow->add_inspection_duration(2);
 -    flow->add_inspection_duration(3);
 -
@@ -788,12 +734,6 @@ diff --git a/src/flow/test/flow_test.cc b/src/flow/test/flow_test.cc
 -    flow->set_state(Flow::FlowState::ALLOW);
 -
 -    flow->add_inspection_duration(2);
--
--    flow->flowstats.client_pkts = 5;
--    flow->flowstats.server_pkts = 5;
-+    flow->flowstats.client_pkts = 3;
-+    flow->flowstats.server_pkts = 3;
-+
 +    flow->add_inspection_duration(clock_ticks(2));
 +    flow->add_inspection_duration(clock_ticks(3));
 +
@@ -803,6 +743,6 @@ diff --git a/src/flow/test/flow_test.cc b/src/flow/test/flow_test.cc
 +    flow->set_state(Flow::FlowState::ALLOW);
 +
 +    flow->add_inspection_duration(clock_ticks(2));
-+
-+    flow->flowstats.client_pkts = 5;
-+    flow->flowstats.server_pkts = 5;
+ 
+     flow->flowstats.client_pkts = 5;
+     flow->flowstats.server_pkts = 5;
