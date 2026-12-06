@@ -131,6 +131,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     if grep -Fq 'REQUIRE(entries[&otn->sigInfo].elapsed.count() == root_elapsed.count());' src/detection/detection_options.cc; then \
         sed -i 's/elapsed.count() == root_elapsed.count()/elapsed == root_elapsed/' src/detection/detection_options.cc; \
     fi && \
+    sed -i 's/ClockTraits<hr_clock>/ClockTraits<SnortClock>/g' src/latency/packet_latency.cc src/latency/rule_latency.cc && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
         --build-type=MinSizeRel \
