@@ -60,6 +60,10 @@ chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
 mkdir -p "$root/usr/share/doc/snort3"
 printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\narchitecture=%s\ndistro=ubuntu-26.04\nworkflow_run=%s\n' "$GITHUB_SHA" "$snort" "$daq" "$ml" "$arch" "$GITHUB_RUN_ID" > "$root/usr/share/doc/snort3/build-info.txt"
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
+# Preserve administrator-edited Lua configuration across upgrades and removal.
+# Exclude generated version/build metadata and OpenAppID data.
+find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/usr/local/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
+test -s "$root/DEBIAN/conffiles"
 dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
 # Fresh container: fetch and verify the same LibDAQ release before installing.
 docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" -e LIBDAQ_CHECKSUM_SHA256="${LIBDAQ_CHECKSUM_SHA256:?}" "ubuntu:26.04${BASE_DIGEST:?}" sh -ec '
@@ -80,15 +84,26 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   # Reinstall first to exercise maintainer scripts without changing dependencies.
   apt-get install -y --reinstall --no-install-recommends /out/snort3_*.deb
   snort --version
+  # Verify every DAQ package independently, not merely one matching line.
+  for pkg in libdaq3 libdaq3-modules; do
+    test "$(dpkg-query -W -f="\${db:Status-Status}" "$pkg")" = installed
+  done
+  conf=/usr/local/etc/snort/snort.lua
+  test -f "$conf"
+  printf "\\n-- local administrator change\\n" >> "$conf"
   apt-get remove -y snort3
+  grep -q "local administrator change" "$conf"
   ! test -e /usr/local/bin/snort
   apt-get purge -y snort3
+  ! test -e "$conf"
   if dpkg-query -W -f="\${db:Status-Status}" snort3 2>/dev/null | grep -Eq "^(installed|config-files)$"; then
     echo "Snort package was not fully purged" >&2
     exit 1
   fi
   # Verify removal did not remove separately managed DAQ runtime packages.
-  dpkg-query -W -f="\${db:Status-Status}\\n" libdaq3 libdaq3-modules | grep -qx installed
+  for pkg in libdaq3 libdaq3-modules; do
+    test "$(dpkg-query -W -f="\${db:Status-Status}" "$pkg")" = installed
+  done
   apt-get install -y --no-install-recommends /out/snort3_*.deb
   snort --version
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
