@@ -30,6 +30,7 @@ jobs:
       base: ${{ steps.refs.outputs.base }}
       fingerprint: ${{ steps.refs.outputs.fingerprint }}
       changed: ${{ steps.refs.outputs.changed }}
+      recovery: ${{ steps.refs.outputs.recovery }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -70,6 +71,7 @@ jobs:
           jq -nS --arg snort "$SNORT" --arg commit "$COMMIT" --arg daq "$DAQ" --arg daq_checksum "$DAQ_CHECKSUM" --arg ml "$ML" --arg base "$BASE" --arg repository "$GITHUB_SHA" '{snort:$snort,snort_commit:$commit,libdaq:$daq,libdaq_checksum_digest:$daq_checksum,libml:$ml,ubuntu_digest:$base,repository_commit:$repository,odp:"33380"}' > versions.lock.json
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
           changed=true
+          recovery=
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | select(any(.assets[]; .name == "versions.lock.json")) | .tag_name')
             while IFS= read -r previous; do
@@ -77,8 +79,15 @@ jobs:
               rm -f /tmp/previous-lock.json
               gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json
               if cmp -s versions.lock.json /tmp/previous-lock.json; then
+                # A successful promotion job writes a completion receipt only after verification.
+                receipt=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq '.assets[] | select(.name == "publication-complete.json") | .name')
                 changed=false
-                echo "Unchanged validated inputs; skipping build and publication (release $previous)"
+                if [ "$receipt" = publication-complete.json ]; then
+                  echo "Unchanged validated inputs; skipping build and publication (release $previous)"
+                else
+                  recovery="$previous"
+                  echo "Resuming unconfirmed publication: $previous"
+                fi
                 break
               fi
             done <<< "$releases"
@@ -87,6 +96,7 @@ jobs:
           echo "base=@$BASE" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "recovery=$recovery" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: resolved-versions
@@ -232,8 +242,10 @@ jobs:
 
   promote-docker:
     needs: [resolve, release-deb]
-    if: needs.resolve.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: ${{ always() && !cancelled() && needs.resolve.result == 'success' && (needs.release-deb.result == 'success' || (needs.release-deb.result == 'skipped' && needs.resolve.outputs.recovery != '')) && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: docker/login-action@v3
         with:
@@ -242,11 +254,34 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: Promote verified release image
         env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY: ${{ needs.resolve.outputs.recovery }}
+          FP: ${{ needs.resolve.outputs.fingerprint }}
           SNORT: ${{ needs.resolve.outputs.snort }}
           DAQ: ${{ needs.resolve.outputs.daq }}
         run: |
           set -euo pipefail
           repo=datmanslo/ubuntu-snort3
           tag="$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
-          docker buildx imagetools create -t "$repo:$SNORT" -t "$repo:latest" "$repo:$tag"
-          docker buildx imagetools inspect "$repo:latest"
+          release="snort-$tag"
+          if [ -n "$RECOVERY" ]; then
+            release="$RECOVERY"
+            tag="${release#snort-}"
+          fi
+          mkdir -p verified-release
+          gh release download "$release" --repo "$GITHUB_REPOSITORY" --dir verified-release
+          (cd verified-release && sha256sum -c SHA256SUMS)
+          test "$(sha256sum verified-release/versions.lock.json | cut -d' ' -f1)" = "$FP"
+          docker buildx imagetools inspect "$repo:$tag" --format '{{json .Manifest}}' > manifest.json
+          digest=$(jq -er '.digest' manifest.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          for arch in amd64 arm64; do
+            jq -e --arg arch "$arch" 'any(.manifests[]; .platform.os == "linux" and .platform.architecture == $arch)' manifest.json >/dev/null
+          done
+          docker buildx imagetools create -t "$repo:$SNORT" -t "$repo:latest" "$repo@$digest"
+          for channel in "$SNORT" latest; do
+            actual=$(docker buildx imagetools inspect "$repo:$channel" --format '{{json .Manifest}}' | jq -er '.digest')
+            test "$actual" = "$digest"
+          done
+          jq -n --arg fingerprint "$FP" --arg digest "$digest" --arg release "$release" '{fingerprint:$fingerprint,image_digest:$digest,release:$release}' > publication-complete.json
+          gh release upload "$release" --repo "$GITHUB_REPOSITORY" publication-complete.json
