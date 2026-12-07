@@ -76,4 +76,22 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   cat /tmp/ldd
   ! grep -q "not found" /tmp/ldd
   ! dpkg-query -W libdaq3-dev
+  # Phase 3: exercise package lifecycle on the same native clean container.
+  # Reinstall first to exercise maintainer scripts without changing dependencies.
+  apt-get install -y --reinstall --no-install-recommends /out/snort3_*.deb
+  snort --version
+  apt-get remove -y snort3
+  ! test -e /usr/local/bin/snort
+  apt-get purge -y snort3
+  if dpkg-query -W -f="\${db:Status-Status}" snort3 2>/dev/null | grep -Eq "^(installed|config-files)$"; then
+    echo "Snort package was not fully purged" >&2
+    exit 1
+  fi
+  # Verify removal did not remove separately managed DAQ runtime packages.
+  dpkg-query -W -f="\${db:Status-Status}\\n" libdaq3 libdaq3-modules | grep -qx installed
+  apt-get install -y --no-install-recommends /out/snort3_*.deb
+  snort --version
+  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
+  echo "Native package reinstall, remove, purge and fresh reinstall passed: $ARCH"
 '
