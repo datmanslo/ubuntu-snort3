@@ -64,6 +64,9 @@ cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 # Exclude generated version/build metadata and OpenAppID data.
 find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/usr/local/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
 test -s "$root/DEBIAN/conffiles"
+# Generate Debian payload integrity metadata (excluding package control files).
+(cd "$root" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 -r md5sum > DEBIAN/md5sums)
+test -s "$root/DEBIAN/md5sums"
 dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
 # Fresh container: fetch and verify the same LibDAQ release before installing.
 docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" -e LIBDAQ_CHECKSUM_SHA256="${LIBDAQ_CHECKSUM_SHA256:?}" "ubuntu:26.04${BASE_DIGEST:?}" sh -ec '
@@ -72,6 +75,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get install -y --no-install-recommends curl ca-certificates
   sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
+  test -z "$(dpkg -V snort3)"
   snort --version
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
   cat /tmp/modules
@@ -91,6 +95,10 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   conf=/usr/local/etc/snort/snort.lua
   test -f "$conf"
   printf "\\n-- local administrator change\\n" >> "$conf"
+  # Exercise preservation on reinstall before testing removal and purge.
+  apt-get install -y --reinstall --no-install-recommends /out/snort3_*.deb
+  grep -q "local administrator change" "$conf"
+  snort --version
   apt-get remove -y snort3
   grep -q "local administrator change" "$conf"
   ! test -e /usr/local/bin/snort
