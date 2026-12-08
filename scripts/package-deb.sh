@@ -78,7 +78,11 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get update
   apt-get install -y --no-install-recommends curl ca-certificates
   sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
+  # Ubuntu minimal images exclude documentation via dpkg path-exclude.
+  # Include our build provenance explicitly before strict verification.
+  printf "%s\n" "path-include=/usr/share/doc/snort3/build-info.txt" > /etc/dpkg/dpkg.cfg.d/zz-snort-validation
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
+  test -s /usr/share/doc/snort3/build-info.txt
   # Preserve diagnostic output and distinguish verification errors from mismatches.
   verification=$(dpkg -V snort3 2>&1) || { printf "%s\n" "$verification" >&2; exit 1; }
   if test -n "$verification"; then
