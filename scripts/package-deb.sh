@@ -65,7 +65,11 @@ cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/usr/local/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
 test -s "$root/DEBIAN/conffiles"
 # Generate Debian payload integrity metadata (excluding package control files).
-(cd "$root" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 -r md5sum > DEBIAN/md5sums)
+(cd "$root" && find usr -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d "" file; do
+  # Like dh_md5sums, leave conffile checksums to dpkg conffile tracking.
+  if ! grep -Fxq "/$file" DEBIAN/conffiles; then md5sum -- "$file"; fi
+ done > DEBIAN/md5sums)
+(cd "$root" && md5sum --quiet -c DEBIAN/md5sums)
 test -s "$root/DEBIAN/md5sums"
 dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
 # Fresh container: fetch and verify the same LibDAQ release before installing.
@@ -75,7 +79,12 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get install -y --no-install-recommends curl ca-certificates
   sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
-  test -z "$(dpkg -V snort3)"
+  # Preserve diagnostic output and distinguish verification errors from mismatches.
+  verification=$(dpkg -V snort3 2>&1) || { printf "%s\n" "$verification" >&2; exit 1; }
+  if test -n "$verification"; then
+    printf "Package verification reported:\n%s\n" "$verification" >&2
+    exit 1
+  fi
   snort --version
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
   cat /tmp/modules
