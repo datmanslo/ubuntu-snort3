@@ -566,147 +566,21 @@ diff --git a/src/flow/test/CMakeLists.txt b/src/flow/test/CMakeLists.txt
 diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc b/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 --- a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 +++ b/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
-@@ -71,71 +71,75 @@
- Field::Field(int32_t, const uint8_t*, bool)
-     : strt(nullptr), len(0), own_the_buffer(false) { }
+@@ -73,3 +73,5 @@
  const Field Field::FIELD_NULL { HttpCommon::STAT_NO_SOURCE };
--void Field::print(FILE*, const char*) const { }
--
--HttpFlowData::HttpFlowData(snort::Flow*, HttpParaList const* params)
--    : FlowData(0), params(params)
--{
--#ifdef REG_TEST
--    seq_num = 0;
--#endif
--}
--void HttpFlowData::finish_hx_body(HttpCommon::SourceId,
--    HttpCommon::HXBodyState, bool) { }
--HttpFlowData::~HttpFlowData()
--{
--    for ( size_t i = 0; i < 2; ++i )
--    {
--        delete events[i];
--        delete infractions[i];
--    }
--}
--
--HttpInspect::HttpInspect(HttpParaList const* params)
--    : params(params), xtra_trueip_id(0), xtra_uri_id(0)
--    , xtra_host_id(0), xtra_jsnorm_id(0)
--{ }
--const uint8_t* HttpInspect::adjust_log_packet(snort::Packet*, uint16_t&) { return nullptr; }
--void HttpInspect::clear(snort::Packet*) { }
--bool HttpInspect::configure(snort::SnortConfig*) { return true; }
--void HttpInspect::eval(snort::Packet*) { }
--void HttpInspect::eval(snort::Packet*, HttpCommon::SourceId, const uint8_t*, uint16_t) { }
--void HttpInspect::finish_hx_body(snort::Flow*, HttpCommon::SourceId,
--    HttpCommon::HXBodyState, bool) const { }
--void HttpInspect::show(const snort::SnortConfig*) const { }
--bool HttpInspect::get_buf(unsigned, snort::Packet*, snort::InspectionBuffer&) { return true; }
--bool HttpInspect::get_buf(snort::InspectionBuffer::Type, snort::Packet*,
--    snort::InspectionBuffer&) { return false; }
--bool HttpInspect::get_fp_buf(snort::InspectionBuffer::Type, snort::Packet*,
--    snort::InspectionBuffer&) { return false; }
--HttpCommon::SectionType HttpInspect::get_type_expected(snort::Flow*,
--    HttpCommon::SourceId) const { return HttpCommon::SEC_DISCARD; }
--void HttpInspect::set_hx_body_state(snort::Flow*, HttpCommon::SourceId,
--    HttpCommon::HXBodyState) const { }
--void HttpInspect::signal_request_line_invalid(snort::Flow*, HttpCommon::SourceId,
--    HttpEnums::RequestLineInvalidReasonCode) const { }
--HttpInspect::~HttpInspect() { }
--
--HttpParaList::JsNormParam::~JsNormParam() { }
--HttpParaList::~HttpParaList() { }
--
--bool HttpStreamSplitter::finish(snort::Flow*) { return false; }
--void HttpStreamSplitter::prep_partial_flush(const snort::Flow*, uint32_t, uint32_t, uint32_t,
--    HttpEnums::PartialFlushType) { }
--const snort::StreamBuffer HttpStreamSplitter::reassemble(snort::Flow*, unsigned, unsigned,
--    const uint8_t*, unsigned, uint32_t, unsigned&) { return { nullptr, 0 }; }
--snort::StreamSplitter::Status HttpStreamSplitter::scan(snort::Packet*, const uint8_t*, uint32_t,
--    uint32_t, uint32_t*) { return StreamSplitter::FLUSH; }
--snort::StreamSplitter::Status HttpStreamSplitter::scan(snort::Flow*, const uint8_t*, uint32_t,
--    uint32_t*, snort::Packet*) { return snort::StreamSplitter::FLUSH; }
--snort::StreamSplitter::Status HttpStreamSplitter::status_value(snort::StreamSplitter::Status, bool)
--{ return snort::StreamSplitter::FLUSH; }
--
--bool HttpTestInput::finish() { return false; }
--void HttpTestInput::flush(uint32_t) { }
--void HttpTestInput::reassemble(uint8_t**, unsigned&, unsigned&, unsigned&,
--    uint32_t&, HttpCommon::SourceId, bool&) { }
--void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
 +#ifdef REG_TEST
-+void Field::print(FILE*, const char*) const { }
-+#endif
-+
-+HttpFlowData::HttpFlowData(snort::Flow*, HttpParaList const* params)
-+    : FlowData(0), params(params)
-+{
-+#ifdef REG_TEST
-+    seq_num = 0;
-+#endif
-+}
-+void HttpFlowData::finish_hx_body(HttpCommon::SourceId,
-+    HttpCommon::HXBodyState, bool) { }
-+HttpFlowData::~HttpFlowData()
-+{
-+    for ( size_t i = 0; i < 2; ++i )
-+    {
-+        delete events[i];
-+        delete infractions[i];
-+    }
-+}
-+
-+HttpInspect::HttpInspect(HttpParaList const* params)
-+    : params(params), xtra_trueip_id(0), xtra_uri_id(0)
-+    , xtra_host_id(0), xtra_jsnorm_id(0)
-+{ }
-+const uint8_t* HttpInspect::adjust_log_packet(snort::Packet*, uint16_t&) { return nullptr; }
-+void HttpInspect::clear(snort::Packet*) { }
-+bool HttpInspect::configure(snort::SnortConfig*) { return true; }
-+void HttpInspect::eval(snort::Packet*) { }
-+void HttpInspect::eval(snort::Packet*, HttpCommon::SourceId, const uint8_t*, uint16_t) { }
-+void HttpInspect::finish_hx_body(snort::Flow*, HttpCommon::SourceId,
-+    HttpCommon::HXBodyState, bool) const { }
-+void HttpInspect::show(const snort::SnortConfig*) const { }
-+bool HttpInspect::get_buf(unsigned, snort::Packet*, snort::InspectionBuffer&) { return true; }
-+bool HttpInspect::get_buf(snort::InspectionBuffer::Type, snort::Packet*,
-+    snort::InspectionBuffer&) { return false; }
-+bool HttpInspect::get_fp_buf(snort::InspectionBuffer::Type, snort::Packet*,
-+    snort::InspectionBuffer&) { return false; }
-+HttpCommon::SectionType HttpInspect::get_type_expected(snort::Flow*,
-+    HttpCommon::SourceId) const { return HttpCommon::SEC_DISCARD; }
-+void HttpInspect::set_hx_body_state(snort::Flow*, HttpCommon::SourceId,
-+    HttpCommon::HXBodyState) const { }
-+void HttpInspect::signal_request_line_invalid(snort::Flow*, HttpCommon::SourceId,
-+    HttpEnums::RequestLineInvalidReasonCode) const { }
-+HttpInspect::~HttpInspect() { }
-+
-+HttpParaList::JsNormParam::~JsNormParam() { }
-+HttpParaList::~HttpParaList() { }
-+
-+bool HttpStreamSplitter::finish(snort::Flow*) { return false; }
-+void HttpStreamSplitter::prep_partial_flush(const snort::Flow*, uint32_t, uint32_t, uint32_t,
-+    HttpEnums::PartialFlushType) { }
-+const snort::StreamBuffer HttpStreamSplitter::reassemble(snort::Flow*, unsigned, unsigned,
-+    const uint8_t*, unsigned, uint32_t, unsigned&) { return { nullptr, 0 }; }
-+snort::StreamSplitter::Status HttpStreamSplitter::scan(snort::Packet*, const uint8_t*, uint32_t,
-+    uint32_t, uint32_t*) { return StreamSplitter::FLUSH; }
-+snort::StreamSplitter::Status HttpStreamSplitter::scan(snort::Flow*, const uint8_t*, uint32_t,
-+    uint32_t*, snort::Packet*) { return snort::StreamSplitter::FLUSH; }
-+snort::StreamSplitter::Status HttpStreamSplitter::status_value(snort::StreamSplitter::Status, bool)
-+{ return snort::StreamSplitter::FLUSH; }
-+
-+#ifdef REG_TEST
-+bool HttpTestInput::finish() { return false; }
-+void HttpTestInput::flush(uint32_t) { }
-+void HttpTestInput::reassemble(uint8_t**, unsigned&, unsigned&, unsigned&,
-+    uint32_t&, HttpCommon::SourceId, bool&) { }
-+void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
+ void Field::print(FILE*, const char*) const { }
 +#endif
  
- bool HttpTestManager::show_scan = false;
- unsigned HttpTestManager::test_input = IN_NONE;
+@@ -134,6 +136,8 @@
+ 
++#ifdef REG_TEST
+ bool HttpTestInput::finish() { return false; }
+ void HttpTestInput::flush(uint32_t) { }
+ void HttpTestInput::reassemble(uint8_t**, unsigned&, unsigned&, unsigned&,
+     uint32_t&, HttpCommon::SourceId, bool&) { }
+ void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
++#endif
 diff --git a/src/network_inspectors/appid/test/CMakeLists.txt b/src/network_inspectors/appid/test/CMakeLists.txt
 --- a/src/network_inspectors/appid/test/CMakeLists.txt
 +++ b/src/network_inspectors/appid/test/CMakeLists.txt
