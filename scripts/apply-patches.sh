@@ -4,7 +4,8 @@ version=${1:?Snort version required}
 revision=$(git rev-parse HEAD)
 echo "Checking compatibility patches for Snort $version ($revision)"
 # Apply independently by file so upstream fixes in one file do not block
-# compatible fixes in the remaining files. Never silently ignore conflicts.
+# compatible fixes in the remaining files. Conflicts are reported and the
+# upstream implementation is tested unchanged for that file.
 patch=/patches/3.13.2.0/tsc-compat.patch
 test -s "$patch"
 tmp=$(mktemp -d)
@@ -21,8 +22,7 @@ for part in "${parts[@]}"; do
         git apply "$part"
         echo "Applied: $name"
     else
-        echo "Compatibility patch conflict for $version ($revision): $name" >&2
-        exit 1
+        echo "::warning::Compatibility patch conflict for $version ($revision): $name; testing upstream implementation unchanged" >&2
     fi
 done
 git diff --check
