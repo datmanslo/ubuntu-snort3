@@ -566,13 +566,16 @@ diff --git a/src/flow/test/CMakeLists.txt b/src/flow/test/CMakeLists.txt
 diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc b/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 --- a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
 +++ b/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
-@@ -73,3 +73,5 @@
+@@ -72,5 +72,7 @@
+     : strt(nullptr), len(0), own_the_buffer(false) { }
  const Field Field::FIELD_NULL { HttpCommon::STAT_NO_SOURCE };
 +#ifdef REG_TEST
  void Field::print(FILE*, const char*) const { }
 +#endif
  
-@@ -134,6 +136,8 @@
+ HttpFlowData::HttpFlowData(snort::Flow*, HttpParaList const* params)
+@@ -133,9 +135,11 @@
+ { return snort::StreamSplitter::FLUSH; }
  
 +#ifdef REG_TEST
  bool HttpTestInput::finish() { return false; }
@@ -581,6 +584,8 @@ diff --git a/src/service_inspectors/http2_inspect/test/http2_flow_desync_test.cc
      uint32_t&, HttpCommon::SourceId, bool&) { }
  void HttpTestInput::scan(uint8_t*&, uint32_t&, HttpCommon::SourceId, uint64_t) { }
 +#endif
+ 
+ bool HttpTestManager::show_scan = false;
 diff --git a/src/network_inspectors/appid/test/CMakeLists.txt b/src/network_inspectors/appid/test/CMakeLists.txt
 --- a/src/network_inspectors/appid/test/CMakeLists.txt
 +++ b/src/network_inspectors/appid/test/CMakeLists.txt
