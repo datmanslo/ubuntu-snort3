@@ -625,3 +625,43 @@ diff --git a/src/flow/test/flow_test.cc b/src/flow/test/flow_test.cc
  
      flow->flowstats.client_pkts = 5;
      flow->flowstats.server_pkts = 5;
+diff --git a/src/helpers/backtrace.cc b/src/helpers/backtrace.cc
+--- a/src/helpers/backtrace.cc
++++ b/src/helpers/backtrace.cc
+@@ -24,8 +24,11 @@
+ #include "backtrace.h"
+ 
+ #ifdef HAVE_LIBUNWIND
+-#ifdef __APPLE__
+-#include <sys/ucontext.h>
++#if defined(__linux__) && defined(__aarch64__)
++#include <ucontext.h>
++#endif
++#ifdef __APPLE__
++#include <sys/ucontext.h>
+ 
+ static CpuRegisters collect_signal_registers(const void* raw_context)
+ {
+@@ -160,8 +163,20 @@
+     bool signal_frame_found = false;
+ 
+     CpuRegisters registers;
+-    bool registers_collected = false;
+-#ifdef __APPLE__
++    bool registers_collected = false;
++#if defined(__linux__) && defined(__aarch64__)
++    // The kernel signal context is authoritative; libunwind may alias LR to PC.
++    if (signal_context)
++    {
++        const auto& state = static_cast<const ucontext_t*>(signal_context)->uc_mcontext;
++        for (unsigned index = 0; index < 31; ++index)
++            registers.append({ state.regs[index], UNW_AARCH64_X0 + index });
++        registers.append({ state.sp, UNW_AARCH64_SP });
++        registers.append({ state.pc, UNW_AARCH64_PC });
++        registers_collected = true;
++    }
++#endif
++#ifdef __APPLE__
+     if (signal_context)
+     {
+         registers = collect_signal_registers(signal_context);
