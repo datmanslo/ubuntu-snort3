@@ -72,6 +72,25 @@ jobs:
           FP=$(sha256sum versions.lock.json | cut -d' ' -f1)
           changed=true
           recovery=
+          # Exercise the same decision function with isolated fixtures before using it.
+          publication_state() {
+            if ! cmp -s "$1" "$2"; then
+              echo build
+            elif [ "$3" = publication-complete.json ]; then
+              echo skip
+            else
+              echo recover
+            fi
+          }
+          fixture=$(mktemp -d)
+          printf 'same\n' > "$fixture/current"
+          cp "$fixture/current" "$fixture/prior"
+          printf 'different\n' > "$fixture/other"
+          test "$(publication_state "$fixture/current" "$fixture/prior" publication-complete.json)" = skip
+          test "$(publication_state "$fixture/current" "$fixture/prior" "")" = recover
+          test "$(publication_state "$fixture/current" "$fixture/other" publication-complete.json)" = build
+          rm -rf "$fixture"
+          echo "Publication decision fixtures passed: unchanged, interrupted, changed"
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | select(any(.assets[]; .name == "versions.lock.json")) | .tag_name')
             while IFS= read -r previous; do
@@ -82,7 +101,7 @@ jobs:
                 # A successful promotion job writes a completion receipt only after verification.
                 receipt=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq '.assets[] | select(.name == "publication-complete.json") | .name')
                 changed=false
-                if [ "$receipt" = publication-complete.json ]; then
+                if [ "$(publication_state versions.lock.json /tmp/previous-lock.json "$receipt")" = skip ]; then
                   echo "Unchanged validated inputs; skipping build and publication (release $previous)"
                 else
                   recovery="$previous"
