@@ -69,7 +69,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # phase 3 debhelper, split packages, Lintian, historical upgrade; phases 4-5.
 # #43 / 48455043722 / f5a52fcb121c9c917e7c88b339d6272f6529346e:
 # ABI dependency gate passed on native amd64 and arm64; publication passed.
-# Next: validate debhelper assembly, then split runtime/dev/debug packages.
+# #45 / 48478160765 / c964ab4aeaab880c028699f638d70c96e2b335c4:
+# both native builds failed: dpkg-deb rejects symlink staging root; publication skipped.
+# Next: validate real-directory debhelper assembly, then split runtime/dev/debug packages.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -102,10 +104,14 @@ docker run --rm --entrypoint sh \
   cd /tmp/snort-debhelper
   printf "%s\n" "Source: snort3" "Section: net" "Priority: optional" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Build-Depends: debhelper-compat (= 13)" "" "Package: snort3" "Architecture: any" "Description: Snort runtime" > debian/control
   printf "snort3 (%s) unstable; urgency=medium\n\n  * Native build.\n\n -- Snort packaging <noreply@users.noreply.github.com>  Thu, 01 Jan 1970 00:00:00 +0000\n" "$VERSION" > debian/changelog
-  ln -s /stage debian/snort3
+  # dpkg-deb rejects a symlink as the treewalk root. Preserve payload symlinks
+  # and modes while staging into a real package directory.
+  mkdir debian/snort3
+  cp -a /stage/. debian/snort3/
+  test ! -L debian/snort3
   dh_md5sums -psnort3
-  test -s /stage/DEBIAN/md5sums
-  (cd /stage && md5sum --quiet -c DEBIAN/md5sums)
+  test -s debian/snort3/DEBIAN/md5sums
+  (cd debian/snort3 && md5sum --quiet -c DEBIAN/md5sums)
   dh_builddeb -psnort3 --destdir=/out -- --root-owner-group
   test -s "/out/snort3_${VERSION}_${ARCH}.deb"
   echo "Debhelper package assembly passed: $ARCH"
