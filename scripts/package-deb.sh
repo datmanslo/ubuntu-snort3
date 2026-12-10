@@ -73,7 +73,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # both native builds failed: dpkg-deb rejects symlink staging root; publication skipped.
 # #46 / 48485895067 / 8e793c48dff01b3505571015438fc6b62f714fff:
 # real-directory assembly and native lifecycle passed on both architectures.
-# Next: split runtime/dev/debug packages; inventory payload first to avoid losing files.
+# #48 / 48637840816 / b89c4c3801d0f77d39a6b2024b5dc31f7c1ee04e:
+# development candidate assembly passed on native amd64 and arm64.
+# Next: validate disjoint split candidates before changing publication.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -134,6 +136,20 @@ docker run --rm --entrypoint sh \
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   test "$(dpkg-deb -f /tmp/snort3-dev.deb Depends)" = "snort3 (= $VERSION)"
   dpkg-deb -c /tmp/snort3-dev.deb
+  # Exercise the split in a disposable staging tree; production remains intact.
+  cp -a debian/snort3 debian/snort3-split
+  find debian/snort3-dev/usr/local -type f -print |
+  while IFS= read -r file; do
+    rel=${file#debian/snort3-dev/}
+    cmp "$file" "debian/snort3-split/$rel"
+    rm "debian/snort3-split/$rel"
+    test ! -e "debian/snort3-split/$rel"
+  done
+  rm debian/snort3-split/DEBIAN/md5sums
+  (cd debian/snort3-split && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+  dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
+  mkdir -p /out/split-candidates
+  cp /tmp/snort3-split.deb /tmp/snort3-dev.deb /out/split-candidates/
   echo "Development candidate assembly passed: $ARCH"
   echo "Debhelper package assembly passed: $ARCH"
 '
@@ -212,4 +228,15 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
   echo "Native package reinstall, remove, purge and fresh reinstall passed: $ARCH"
+  apt-get install -y --reinstall --no-install-recommends /out/split-candidates/snort3-split.deb
+  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  snort --version
+  apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
+  test -s /usr/local/lib/pkgconfig/snort.pc
+  test "$(dpkg-query -W -f=\"\${Version}\" snort3-dev)" = "$current"
+  apt-get purge -y snort3-dev
+  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  snort --version
+  echo "Native split candidate install and purge passed: $ARCH"
 '
+rm -rf packages/split-candidates
