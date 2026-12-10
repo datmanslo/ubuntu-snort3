@@ -67,7 +67,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # native amd64/arm64 version transition, conffiles, remove/purge/reinstall.
 # Outstanding: phase 1 patch/cache/LibML acceptance, phase 2 full recovery,
 # phase 3 debhelper, split packages, Lintian, historical upgrade; phases 4-5.
-# Next: verify this ABI dependency gate on both architectures, then debhelper.
+# #43 / 48455043722 / f5a52fcb121c9c917e7c88b339d6272f6529346e:
+# ABI dependency gate passed on native amd64 and arm64; publication passed.
+# Next: validate debhelper assembly, then split runtime/dev/debug packages.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -89,14 +91,25 @@ cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 # Exclude generated version/build metadata and OpenAppID data.
 find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/usr/local/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
 test -s "$root/DEBIAN/conffiles"
-# Generate Debian payload integrity metadata (excluding package control files).
-(cd "$root" && find usr -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d "" file; do
-  # Like dh_md5sums, leave conffile checksums to dpkg conffile tracking.
-  if ! grep -Fxq "/$file" DEBIAN/conffiles; then md5sum -- "$file"; fi
- done > DEBIAN/md5sums)
-(cd "$root" && md5sum --quiet -c DEBIAN/md5sums)
-test -s "$root/DEBIAN/md5sums"
-dpkg-deb --root-owner-group --build "$root" "packages/snort3_${version}_${arch}.deb"
+# Use debhelper for payload checksums and final package assembly. Run on
+# the native Ubuntu target, not the older GitHub runner distribution.
+docker run --rm --entrypoint sh \
+  -v "$root:/stage" -v "$PWD/packages:/out" \
+  -e VERSION="$version" -e ARCH="$arch" snort-validation:local -ec '
+  apt-get update
+  apt-get install -y --no-install-recommends debhelper
+  mkdir -p /tmp/snort-debhelper/debian
+  cd /tmp/snort-debhelper
+  printf "%s\n" "Source: snort3" "Section: net" "Priority: optional" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Build-Depends: debhelper-compat (= 13)" "" "Package: snort3" "Architecture: any" "Description: Snort runtime" > debian/control
+  printf "snort3 (%s) unstable; urgency=medium\n\n  * Native build.\n\n -- Snort packaging <noreply@users.noreply.github.com>  Thu, 01 Jan 1970 00:00:00 +0000\n" "$VERSION" > debian/changelog
+  ln -s /stage debian/snort3
+  dh_md5sums -psnort3
+  test -s /stage/DEBIAN/md5sums
+  (cd /stage && md5sum --quiet -c DEBIAN/md5sums)
+  dh_builddeb -psnort3 --destdir=/out -- --root-owner-group
+  test -s "/out/snort3_${VERSION}_${ARCH}.deb"
+  echo "Debhelper package assembly passed: $ARCH"
+'
 # Fresh container: fetch and verify the same LibDAQ release before installing.
 docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" -e LIBDAQ_CHECKSUM_SHA256="${LIBDAQ_CHECKSUM_SHA256:?}" "ubuntu:26.04${BASE_DIGEST:?}" sh -ec '
   test "$(dpkg --print-architecture)" = "$ARCH"
