@@ -42,7 +42,32 @@ system=$(docker run --rm --entrypoint sh snort-validation:local -ec '
 ')
 test -n "$system"
 test -n "$deps"
-depends=$(printf '%s\n%s\n' "$deps" "$system" | paste -sd, -)
+# Derive ELF ABI dependencies in a disposable copy of the validated runtime.
+shlibs=$(docker run --rm --entrypoint sh snort-validation:local -ec '
+  apt-get update >&2
+  apt-get install -y --no-install-recommends dpkg-dev binutils >&2
+  mkdir -p /tmp/snort-shlibs/debian
+  cd /tmp/snort-shlibs
+  printf "%s\n" "Source: snort3" "Section: net" "Priority: optional" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Standards-Version: 4.7.0" "" "Package: snort3" "Architecture: any" "Description: Snort runtime" > debian/control
+  daqver=$(dpkg-query -W -f="\${Version}" libdaq3)
+  printf "libdaq 3 libdaq3 (= %s)\n" "$daqver" > debian/shlibs.local
+  dpkg-shlibdeps -O -l/usr/local/lib -e/usr/local/bin/snort
+')
+case "$shlibs" in
+  shlibs:Depends=*) shlibs=${shlibs#shlibs:Depends=};;
+  *) echo "Unexpected dpkg-shlibdeps output: $shlibs" >&2; exit 1;;
+esac
+test -n "$shlibs"
+echo "dpkg-shlibdeps: $shlibs"
+depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
+# Acceptance checkpoint:
+# #40 / 48289748044: scheduled and manual unchanged-input skip.
+# #41 / 48419372047: recovery decision fixtures; full recovery pending.
+# #42 / 48438085345 / 13a75aa55094c4f1d323b57146722b69bba980c6:
+# native amd64/arm64 version transition, conffiles, remove/purge/reinstall.
+# Outstanding: phase 1 patch/cache/LibML acceptance, phase 2 full recovery,
+# phase 3 debhelper, split packages, Lintian, historical upgrade; phases 4-5.
+# Next: verify this ABI dependency gate on both architectures, then debhelper.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
