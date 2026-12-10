@@ -75,6 +75,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # real-directory assembly and native lifecycle passed on both architectures.
 # #48 / 48637840816 / b89c4c3801d0f77d39a6b2024b5dc31f7c1ee04e:
 # development candidate assembly passed on native amd64 and arm64.
+# #49 / 48649313890 / 3b5020fcdd93862eef887251632a5d0d7871c500:
+# both native builds installed split runtime and dev, then failed post-install assertion.
+# Correct literal quote characters in dpkg-query format; rerun native gates.
 # Next: validate disjoint split candidates before changing publication.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
@@ -233,7 +236,9 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --version
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
   test -s /usr/local/lib/pkgconfig/snort.pc
-  test "$(dpkg-query -W -f=\"\${Version}\" snort3-dev)" = "$current"
+  dev_version=$(dpkg-query -W -f="\${Version}" snort3-dev)
+  printf "Development package version: %s; expected: %s\n" "$dev_version" "$current"
+  test "$dev_version" = "$current"
   apt-get purge -y snort3-dev
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   snort --version
