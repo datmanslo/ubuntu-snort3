@@ -108,6 +108,23 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   conf=/usr/local/etc/snort/snort.lua
   test -f "$conf"
   printf "\\n-- local administrator change\\n" >> "$conf"
+  # Exercise a real dpkg version transition using an isolated older fixture.
+  # The payload is identical; this tests version ordering and conffile handling,
+  # not compatibility with a historical upstream Snort release.
+  current=$(dpkg-query -W -f="\${Version}" snort3)
+  older="0~$current"
+  dpkg --compare-versions "$older" lt "$current"
+  mkdir -p /tmp/snort-upgrade-fixture
+  dpkg-deb -R /out/snort3_*.deb /tmp/snort-upgrade-fixture
+  sed -i "s/^Version: .*/Version: $older/" /tmp/snort-upgrade-fixture/DEBIAN/control
+  dpkg-deb --root-owner-group -b /tmp/snort-upgrade-fixture /tmp/snort-older.deb
+  apt-get install -y --allow-downgrades --no-install-recommends /tmp/snort-older.deb
+  test "$(dpkg-query -W -f="\${Version}" snort3)" = "$older"
+  apt-get install -y --no-install-recommends /out/snort3_*.deb
+  test "$(dpkg-query -W -f="\${Version}" snort3)" = "$current"
+  grep -q "local administrator change" "$conf"
+  snort --version
+  echo "Native version-transition fixture passed: $ARCH"
   # Exercise preservation on reinstall before testing removal and purge.
   apt-get install -y --reinstall --no-install-recommends /out/snort3_*.deb
   grep -q "local administrator change" "$conf"
