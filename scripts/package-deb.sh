@@ -8,6 +8,8 @@ test "$(dpkg --print-architecture)" = "$arch"
 version="${snort#v}-1+ubuntu26.04.${GITHUB_RUN_NUMBER}"
 dpkg --validate-version "$version"
 mkdir -p packages
+# Create candidate directory as the runner so cleanup does not require root.
+mkdir -p packages/split-candidates
 root=$(mktemp -d)
 cid=$(docker create snort-validation:local)
 trap 'docker rm -f "$cid" >/dev/null; rm -rf "$root"' EXIT
@@ -78,7 +80,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # #49 / 48649313890 / 3b5020fcdd93862eef887251632a5d0d7871c500:
 # both native builds installed split runtime and dev, then failed post-install assertion.
 # Correct literal quote characters in dpkg-query format; rerun native gates.
-# Next: validate disjoint split candidates before changing publication.
+# CI 51 (48670595611), fa081e8078544f674a7e3f9fb8005e82f8b74d01:
+# native amd64/arm64 split install and purge passed; runner cleanup failed.
+# Next: validate cleanup, then integrate disjoint production packages.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -151,7 +155,7 @@ docker run --rm --entrypoint sh \
   rm debian/snort3-split/DEBIAN/md5sums
   (cd debian/snort3-split && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
   dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
-  mkdir -p /out/split-candidates
+  test -d /out/split-candidates
   cp /tmp/snort3-split.deb /tmp/snort3-dev.deb /out/split-candidates/
   echo "Development candidate assembly passed: $ARCH"
   echo "Debhelper package assembly passed: $ARCH"
