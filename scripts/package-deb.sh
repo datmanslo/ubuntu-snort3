@@ -71,7 +71,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # ABI dependency gate passed on native amd64 and arm64; publication passed.
 # #45 / 48478160765 / c964ab4aeaab880c028699f638d70c96e2b335c4:
 # both native builds failed: dpkg-deb rejects symlink staging root; publication skipped.
-# Next: validate real-directory debhelper assembly, then split runtime/dev/debug packages.
+# #46 / 48485895067 / 8e793c48dff01b3505571015438fc6b62f714fff:
+# real-directory assembly and native lifecycle passed on both architectures.
+# Next: split runtime/dev/debug packages; inventory payload first to avoid losing files.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -109,6 +111,9 @@ docker run --rm --entrypoint sh \
   mkdir debian/snort3
   cp -a /stage/. debian/snort3/
   test ! -L debian/snort3
+  # Record candidate development and debug payload paths for package splitting.
+  find debian/snort3/usr/local -type f \
+    \( -name "*.a" -o -name "*.h" -o -name "*.hpp" -o -name "*.pc" -o -name "*.debug" -o -name "*.cmake" \) -print | LC_ALL=C sort
   dh_md5sums -psnort3
   test -s debian/snort3/DEBIAN/md5sums
   (cd debian/snort3 && md5sum --quiet -c DEBIAN/md5sums)
