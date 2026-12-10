@@ -119,6 +119,22 @@ docker run --rm --entrypoint sh \
   (cd debian/snort3 && md5sum --quiet -c DEBIAN/md5sums)
   dh_builddeb -psnort3 --destdir=/out -- --root-owner-group
   test -s "/out/snort3_${VERSION}_${ARCH}.deb"
+  # Build a non-published development candidate first; keep the production
+  # runtime payload intact until the split and release gates are integrated.
+  mkdir -p debian/snort3-dev/DEBIAN
+  find debian/snort3/usr/local -type f \
+    \( -name "*.a" -o -name "*.h" -o -name "*.hpp" -o -name "*.pc" -o -name "*.cmake" \) -print |
+  while IFS= read -r file; do
+    rel=${file#debian/snort3/}
+    mkdir -p "debian/snort3-dev/$(dirname "$rel")"
+    cp -a "$file" "debian/snort3-dev/$rel"
+  done
+  test -s debian/snort3-dev/usr/local/lib/pkgconfig/snort.pc
+  printf "%s\n" "Package: snort3-dev" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: libdevel" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort development files" > debian/snort3-dev/DEBIAN/control
+  dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
+  test "$(dpkg-deb -f /tmp/snort3-dev.deb Depends)" = "snort3 (= $VERSION)"
+  dpkg-deb -c /tmp/snort3-dev.deb
+  echo "Development candidate assembly passed: $ARCH"
   echo "Debhelper package assembly passed: $ARCH"
 '
 # Fresh container: fetch and verify the same LibDAQ release before installing.
