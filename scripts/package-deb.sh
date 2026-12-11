@@ -61,7 +61,12 @@ case "$shlibs" in
 esac
 test -n "$shlibs"
 echo "dpkg-shlibdeps: $shlibs"
-depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
+# Remove identical dependency clauses while preserving all distinct constraints.
+# In particular, do not discard a stricter installed-provider minimum or DAQ pin.
+depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
+  tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' |
+  awk 'NF && !seen[$0]++' | paste -sd, -)
+test -n "$depends"
 # Acceptance checkpoint:
 # #40 / 48289748044: scheduled and manual unchanged-input skip.
 # #41 / 48419372047: recovery decision fixtures; full recovery pending.
@@ -94,7 +99,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # all six jobs green; native split/debug lifecycle and published debug checksums passed both arches.
 # CI 58 (48761924610), 9805fae00f0a7238dd0b791da93d5f5415928262:
 # all six jobs green; native Lintian baseline collected on both arches.
-# Policy findings remain open; normalize metadata and ldconfig handling first.
+# CI 59 (48790239152), 1609e6e2bb8ad39c8f6a28e207b5a03adcdc8426:
+# all six jobs green; native split lifecycle and release checksum logs passed both arches.
+# Strict Lintian and historical upgrade remain open.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
