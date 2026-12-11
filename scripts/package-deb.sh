@@ -67,8 +67,8 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # #41 / 48419372047: recovery decision fixtures; full recovery pending.
 # #42 / 48438085345 / 13a75aa55094c4f1d323b57146722b69bba980c6:
 # native amd64/arm64 version transition, conffiles, remove/purge/reinstall.
-# Outstanding: phase 1 patch/cache/LibML acceptance, phase 2 full recovery,
-# phase 3 debhelper, split packages, Lintian, historical upgrade; phases 4-5.
+# Owner accepted phases 1-2 on 2026-12-10; remaining patch/cache/LibML and
+# full recovery tests are nonblocking debt. Phase 3-5 gates remain.
 # #43 / 48455043722 / f5a52fcb121c9c917e7c88b339d6272f6529346e:
 # ABI dependency gate passed on native amd64 and arm64; publication passed.
 # #45 / 48478160765 / c964ab4aeaab880c028699f638d70c96e2b335c4:
@@ -82,7 +82,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # Correct literal quote characters in dpkg-query format; rerun native gates.
 # CI 51 (48670595611), fa081e8078544f674a7e3f9fb8005e82f8b74d01:
 # native amd64/arm64 split install and purge passed; runner cleanup failed.
-# Next: validate cleanup, then integrate disjoint production packages.
+# CI 52 (48677101953), 3f247e46f890f8383c1dd93960c775fdf90d6a6c:
+# both native split install/purge and cleanup passed; all six jobs green.
+# Next: validate split production publication, then debug and Lintian.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -248,4 +250,18 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --version
   echo "Native split candidate install and purge passed: $ARCH"
 '
-rm -rf packages/split-candidates
+# Publish only the exact split candidates exercised above, not the monolith.
+runtime="packages/snort3_${version}_${arch}.deb"
+dev="packages/snort3-dev_${version}_${arch}.deb"
+for pair in "snort3:snort3-split" "snort3-dev:snort3-dev"; do
+  name=${pair%%:*}
+  candidate="packages/split-candidates/${pair#*:}.deb"
+  test "$(dpkg-deb -f "$candidate" Package)" = "$name"
+  test "$(dpkg-deb -f "$candidate" Version)" = "$version"
+  test "$(dpkg-deb -f "$candidate" Architecture)" = "$arch"
+done
+test "$(dpkg-deb -f packages/split-candidates/snort3-dev.deb Depends)" = "snort3 (= $version)"
+mv -f packages/split-candidates/snort3-split.deb "$runtime"
+mv packages/split-candidates/snort3-dev.deb "$dev"
+rmdir packages/split-candidates
+echo "Validated split production artifacts ready: $arch"
