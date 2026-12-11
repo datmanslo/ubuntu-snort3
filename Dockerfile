@@ -117,6 +117,9 @@ RUN --mount=from=daq,source=/packages,target=/packages apt-get update && apt-get
 
 # ==============================================================================
 # Build Snort3
+# CI 55 (48719319249), f7b5f9787c0c5b260ddd195838e86bdb977cc166:
+# debug extraction failed on both native architectures; retain DWARF for validation.
+# Phases 1–2 owner accepted; next validate debug candidate before publication.
 # ==============================================================================
 ARG SNORT_COMMIT
 COPY scripts/apply-patches.sh /apply-patches.sh
@@ -139,7 +142,7 @@ RUN git clone https://github.com/snort3/snort3.git && \
     bash /apply-patches.sh "$(cat /tmp/snort_version.txt)" && \
     ./configure_cmake.sh \
         --prefix="${PREFIX_DIR}" \
-        --build-type=MinSizeRel \
+        --build-type=RelWithDebInfo \
         --enable-jemalloc-static \
         --enable-luajit-static \
         --disable-gdb \
