@@ -88,7 +88,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # all six jobs passed; native split tests and published dev checksums passed.
 # CI 54 (48704418240), 8ca779a9c58dfcd6618196464ce3867e5e8bafbf:
 # native split lifecycle and published runtime/dev checksums passed both arches.
-# Next: validate debug candidate; then publish it and add Lintian.
+# CI 56 (48726884180), 03cc66e2d2fe9a759215c88d09788bcd91492aaf:
+# all six jobs green; native debug install/purge passed amd64 and arm64.
+# Next: validate published stripped runtime and debug artifacts, then Lintian.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -174,9 +176,10 @@ docker run --rm --entrypoint sh \
   test "$(readelf -n "$debug" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
   readelf -SW "$debug" > /tmp/snort-debug-sections
   grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-debug-sections
-  cp "$binary" /tmp/snort-stripped
-  strip --strip-debug /tmp/snort-stripped
-  test "$(readelf -n /tmp/snort-stripped | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
+  strip --strip-debug "$binary"
+  test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
+  readelf -SW "$binary" > /tmp/snort-runtime-sections
+  if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
   printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort executable debug symbols" > debian/snort3-dbgsym/DEBIAN/control
   dpkg-deb --root-owner-group -b debian/snort3-dbgsym /tmp/snort3-dbgsym.deb
   cp /tmp/snort3-dbgsym.deb /out/split-candidates/
@@ -291,7 +294,10 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test -s /usr/local/lib/pkgconfig/snort.pc
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
   test "$(dpkg-query -W -f="\${Version}" snort3-dbgsym)" = "$current"
+  debug_file=$(dpkg -L snort3-dbgsym | grep -E "/[0-9a-f]+\\.debug$")
+  test -s "$debug_file"
   apt-get purge -y snort3-dbgsym
+  test ! -e "$debug_file"
   snort --version
   echo "Native debug candidate install and purge passed: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
@@ -300,7 +306,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
 # Publish only the exact split candidates exercised above, not the monolith.
 runtime="packages/snort3_${version}_${arch}.deb"
 dev="packages/snort3-dev_${version}_${arch}.deb"
-for pair in "snort3:snort3-split" "snort3-dev:snort3-dev"; do
+for pair in "snort3:snort3-split" "snort3-dev:snort3-dev" "snort3-dbgsym:snort3-dbgsym"; do
   name=${pair%%:*}
   candidate="packages/split-candidates/${pair#*:}.deb"
   test "$(dpkg-deb -f "$candidate" Package)" = "$name"
@@ -310,6 +316,7 @@ done
 test "$(dpkg-deb -f packages/split-candidates/snort3-dev.deb Depends)" = "snort3 (= $version)"
 mv -f packages/split-candidates/snort3-split.deb "$runtime"
 mv packages/split-candidates/snort3-dev.deb "$dev"
-rm packages/split-candidates/snort3-dbgsym.deb
+test "$(dpkg-deb -f packages/split-candidates/snort3-dbgsym.deb Depends)" = "snort3 (= $version)"
+mv packages/split-candidates/snort3-dbgsym.deb "packages/snort3-dbgsym_${version}_${arch}.deb"
 rmdir packages/split-candidates
 echo "Validated split production artifacts ready: $arch"
