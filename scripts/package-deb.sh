@@ -86,7 +86,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # both native split install/purge and cleanup passed; all six jobs green.
 # CI 53 (48696715160), 082c20f4e7eb3c74594a000a03f4d9781f66c394:
 # all six jobs passed; native split tests and published dev checksums passed.
-# Next: validate clean split lifecycle, then debug and Lintian.
+# CI 54 (48704418240), 8ca779a9c58dfcd6618196464ce3867e5e8bafbf:
+# native split lifecycle and published runtime/dev checksums passed both arches.
+# Next: validate debug candidate; then publish it and add Lintian.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -114,7 +116,7 @@ docker run --rm --entrypoint sh \
   -v "$root:/stage" -v "$PWD/packages:/out" \
   -e VERSION="$version" -e ARCH="$arch" snort-validation:local -ec '
   apt-get update
-  apt-get install -y --no-install-recommends debhelper
+  apt-get install -y --no-install-recommends debhelper binutils
   mkdir -p /tmp/snort-debhelper/debian
   cd /tmp/snort-debhelper
   printf "%s\n" "Source: snort3" "Section: net" "Priority: optional" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Build-Depends: debhelper-compat (= 13)" "" "Package: snort3" "Architecture: any" "Description: Snort runtime" > debian/control
@@ -156,6 +158,29 @@ docker run --rm --entrypoint sh \
     rm "debian/snort3-split/$rel"
     test ! -e "debian/snort3-split/$rel"
   done
+  # Validate debug extraction independently before changing production ELF files.
+  # Build-ID lookup is the standard debugger discovery mechanism.
+  binary=debian/snort3-split/usr/local/bin/snort
+  buildid=$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")
+  test -n "$buildid"
+  case "$buildid" in *[!0-9a-f]*) exit 1;; esac
+  prefix=$(printf "%s" "$buildid" | cut -c1-2)
+  suffix=$(printf "%s" "$buildid" | cut -c3-)
+  test -n "$suffix"
+  debug="debian/snort3-dbgsym/usr/lib/debug/.build-id/$prefix/$suffix.debug"
+  mkdir -p "$(dirname "$debug")" debian/snort3-dbgsym/DEBIAN
+  objcopy --only-keep-debug "$binary" "$debug"
+  test -s "$debug"
+  test "$(readelf -n "$debug" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
+  readelf -SW "$debug" > /tmp/snort-debug-sections
+  grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-debug-sections
+  cp "$binary" /tmp/snort-stripped
+  strip --strip-debug /tmp/snort-stripped
+  test "$(readelf -n /tmp/snort-stripped | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
+  printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort executable debug symbols" > debian/snort3-dbgsym/DEBIAN/control
+  dpkg-deb --root-owner-group -b debian/snort3-dbgsym /tmp/snort3-dbgsym.deb
+  cp /tmp/snort3-dbgsym.deb /out/split-candidates/
+  echo "Debug candidate build-ID and DWARF verified: $ARCH $buildid"
   rm debian/snort3-split/DEBIAN/md5sums
   (cd debian/snort3-split && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
   dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
@@ -264,6 +289,11 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
   test -s /usr/local/lib/pkgconfig/snort.pc
+  apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
+  test "$(dpkg-query -W -f="\${Version}" snort3-dbgsym)" = "$current"
+  apt-get purge -y snort3-dbgsym
+  snort --version
+  echo "Native debug candidate install and purge passed: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
@@ -280,5 +310,6 @@ done
 test "$(dpkg-deb -f packages/split-candidates/snort3-dev.deb Depends)" = "snort3 (= $version)"
 mv -f packages/split-candidates/snort3-split.deb "$runtime"
 mv packages/split-candidates/snort3-dev.deb "$dev"
+rm packages/split-candidates/snort3-dbgsym.deb
 rmdir packages/split-candidates
 echo "Validated split production artifacts ready: $arch"
