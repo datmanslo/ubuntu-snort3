@@ -90,7 +90,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # native split lifecycle and published runtime/dev checksums passed both arches.
 # CI 56 (48726884180), 03cc66e2d2fe9a759215c88d09788bcd91492aaf:
 # all six jobs green; native debug install/purge passed amd64 and arm64.
-# Next: validate published stripped runtime and debug artifacts, then Lintian.
+# CI 57 (48734838761), 0592f91b73e5ce5882c82da2648f07ae58908d69:
+# all six jobs green; native split/debug lifecycle and published debug checksums passed both arches.
+# Next: review Lintian baseline, remediate findings and enforce policy; historical upgrade pending.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -189,6 +191,13 @@ docker run --rm --entrypoint sh \
   dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
   test -d /out/split-candidates
   cp /tmp/snort3-split.deb /tmp/snort3-dev.deb /out/split-candidates/
+  # Collect the native target Lintian baseline before enforcing a tag policy.
+  # Tool execution failures are fatal; existing policy findings are reported
+  # without treating this baseline as final Debian policy acceptance.
+  apt-get install -y --no-install-recommends lintian
+  lintian --version
+  lintian --allow-root --fail-on none /tmp/snort3-split.deb /tmp/snort3-dev.deb /tmp/snort3-dbgsym.deb
+  echo "Native Lintian baseline collected: $ARCH"
   echo "Development candidate assembly passed: $ARCH"
   echo "Debhelper package assembly passed: $ARCH"
 '
