@@ -92,7 +92,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # all six jobs green; native debug install/purge passed amd64 and arm64.
 # CI 57 (48734838761), 0592f91b73e5ce5882c82da2648f07ae58908d69:
 # all six jobs green; native split/debug lifecycle and published debug checksums passed both arches.
-# Next: review Lintian baseline, remediate findings and enforce policy; historical upgrade pending.
+# CI 58 (48761924610), 9805fae00f0a7238dd0b791da93d5f5415928262:
+# all six jobs green; native Lintian baseline collected on both arches.
+# Policy findings remain open; normalize metadata and ldconfig handling first.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -104,9 +106,8 @@ Depends: $depends
 Description: Snort 3 network intrusion detection and prevention system
  Built and tested natively for Ubuntu 26.04.
 EOF
-printf '#!/bin/sh\nset -e\nldconfig\n' > "$root/DEBIAN/postinst"
-cp "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
-chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
+printf 'activate-noawait ldconfig\n' > "$root/DEBIAN/triggers"
+chmod 755 "$root/usr/local/bin/appid_detector_builder.sh"
 mkdir -p "$root/usr/share/doc/snort3"
 printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\narchitecture=%s\ndistro=ubuntu-26.04\nworkflow_run=%s\n' "$GITHUB_SHA" "$snort" "$daq" "$ml" "$arch" "$GITHUB_RUN_ID" > "$root/usr/share/doc/snort3/build-info.txt"
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
@@ -149,7 +150,7 @@ docker run --rm --entrypoint sh \
     cp -a "$file" "debian/snort3-dev/$rel"
   done
   test -s debian/snort3-dev/usr/local/lib/pkgconfig/snort.pc
-  printf "%s\n" "Package: snort3-dev" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: libdevel" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort development files" > debian/snort3-dev/DEBIAN/control
+  printf "%s\n" "Package: snort3-dev" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: libdevel" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort development files" " Headers, static libraries and build metadata for Snort extensions." > debian/snort3-dev/DEBIAN/control
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   test "$(dpkg-deb -f /tmp/snort3-dev.deb Depends)" = "snort3 (= $VERSION)"
   dpkg-deb -c /tmp/snort3-dev.deb
@@ -182,7 +183,7 @@ docker run --rm --entrypoint sh \
   test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
   readelf -SW "$binary" > /tmp/snort-runtime-sections
   if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
-  printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort executable debug symbols" > debian/snort3-dbgsym/DEBIAN/control
+  printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort executable debug symbols" " Detached debugging information for the matching Snort runtime." > debian/snort3-dbgsym/DEBIAN/control
   dpkg-deb --root-owner-group -b debian/snort3-dbgsym /tmp/snort3-dbgsym.deb
   cp /tmp/snort3-dbgsym.deb /out/split-candidates/
   echo "Debug candidate build-ID and DWARF verified: $ARCH $buildid"
