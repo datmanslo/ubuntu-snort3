@@ -84,7 +84,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" | paste -sd, -)
 # native amd64/arm64 split install and purge passed; runner cleanup failed.
 # CI 52 (48677101953), 3f247e46f890f8383c1dd93960c775fdf90d6a6c:
 # both native split install/purge and cleanup passed; all six jobs green.
-# Next: validate split production publication, then debug and Lintian.
+# CI 53 (48696715160), 082c20f4e7eb3c74594a000a03f4d9781f66c394:
+# all six jobs passed; native split tests and published dev checksums passed.
+# Next: validate clean split lifecycle, then debug and Lintian.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -248,6 +250,21 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get purge -y snort3-dev
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   snort --version
+  # Exercise the actual production split runtime lifecycle, not only the monolith.
+  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
+  printf "\\n-- split runtime administrator change\\n" >> "$conf"
+  apt-get remove -y snort3
+  grep -q "split runtime administrator change" "$conf"
+  ! test -e /usr/local/bin/snort
+  apt-get purge -y snort3
+  ! test -e "$conf"
+  apt-get install -y --no-install-recommends /out/split-candidates/snort3-split.deb
+  snort --version
+  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
+  test -s /usr/local/lib/pkgconfig/snort.pc
+  echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
 # Publish only the exact split candidates exercised above, not the monolith.
