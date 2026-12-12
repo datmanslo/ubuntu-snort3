@@ -251,7 +251,12 @@ jobs:
           echo "Validated six-package publication matrix: $expected_version"
           sha256sum *.deb build-info-*.txt versions.lock.json > SHA256SUMS
           tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          # CI 65 retry (150722567517): six packages passed; releases API returned 403.
+          # CI 63 passed both native builds and publication; cleanup 3 passed.
+          # Distinguish release-list access from release creation failures.
+          echo "Checking release-list access for $tag"
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft") || { echo "::error::Release listing denied; check repository Actions token policy"; exit 1; }
+          echo "Release listing succeeded; existing draft state: ${existing:-absent}"
           if [ "$existing" = false ]; then
             echo "::error::Release $tag already published; refusing to overwrite"
             exit 1
@@ -259,6 +264,7 @@ jobs:
             echo "Resuming existing draft $tag; replacing only draft assets"
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.deb build-info-*.txt versions.lock.json SHA256SUMS
           else
+            echo "Creating draft release $tag with repository contents:write token"
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt versions.lock.json SHA256SUMS
           fi
           mkdir verified
