@@ -22,7 +22,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      APPLY: ${{ inputs.apply || false }}
+      APPLY: ${{ inputs.apply || (github.event_name == 'push' && github.event.head_commit.message == 'Apply audited interim release cleanup') }}
     steps:
       - name: Audit and retain validated releases
         shell: bash
@@ -64,6 +64,16 @@ jobs:
                   print(tag, file=f)
           print("Eligible candidates:", len(candidates))
           PY
+          # Owner approved the exact candidate set from successful audit 48991961317.
+          # On the one-time push execution, fail closed if any new candidate appears.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$APPLY" == true ]]; then
+            while IFS= read -r candidate; do
+              case "${candidate##*-}" in
+                41|42|43|46|47|48|52|53|54|56|57|58|59|61) ;;
+                *) echo "::error::Unaudited candidate $candidate"; exit 1 ;;
+              esac
+            done < candidates.txt
+          fi
           # Independently verify the current known-good six-package release before deletion.
           keep=snort-3.13.3.0-daq-v3.0.29.0-11-63
           mkdir keep
