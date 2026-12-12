@@ -1,0 +1,92 @@
+name: Release cleanup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cleanup.yml']
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete eligible redundant releases (false is audit only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: snort-refs/heads/main
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main' && github.repository == 'datmanslo/ubuntu-snort3'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APPLY: ${{ inputs.apply || false }}
+    steps:
+      - name: Audit and retain validated releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > pages.json
+          # Only completed releases in the explicitly authorized improvement series.
+          # Retain all other versions, drafts, prereleases, incomplete releases,
+          # the earliest release in each series, and the two newest completed releases.
+          jq '[.[][]] | sort_by(.published_at // "")' pages.json > releases.json
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          python3 - "$latest" <<'PY'
+          import json, re, sys
+          releases = json.load(open("releases.json"))
+          groups = {}
+          for r in releases:
+              m = re.fullmatch(r"snort-(3\.13\.3\.0)-daq-(v3\.0\.29\.0-11)-(\d+)", r["tag_name"])
+              if m and not r["draft"] and not r["prerelease"]:
+                  groups.setdefault(m.group(1,2), []).append(r)
+          candidates = []
+          for group in groups.values():
+              group.sort(key=lambda r: int(r["tag_name"].rsplit("-",1)[1]))
+              complete = [r for r in group if {"publication-complete.json","SHA256SUMS","versions.lock.json"} <= {a["name"] for a in r["assets"]}]
+              if len(complete) < 3:
+                  continue
+              protected = {group[0]["tag_name"], complete[0]["tag_name"], complete[-1]["tag_name"], complete[-2]["tag_name"], sys.argv[1]}
+              # Only the known improvement run range; keep earlier baseline releases.
+              for r in complete:
+                  tag = r["tag_name"]
+                  n = int(tag.rsplit("-",1)[1])
+                  if tag not in protected and 39 <= n < 63:
+                      candidates.append(tag)
+              print("Protected:", ", ".join(sorted(protected)))
+          with open("candidates.txt","w") as f:
+              for tag in candidates:
+                  print(tag, file=f)
+          print("Eligible candidates:", len(candidates))
+          PY
+          # Independently verify the current known-good six-package release before deletion.
+          keep=snort-3.13.3.0-daq-v3.0.29.0-11-63
+          mkdir keep
+          gh release download "$keep" --repo "$GITHUB_REPOSITORY" --dir keep
+          (cd keep && sha256sum -c SHA256SUMS)
+          jq -e --arg tag "$keep" '.release == $tag and (.image_digest | test("^sha256:[0-9a-f]{64}$"))' keep/publication-complete.json
+          test "$(sha256sum keep/versions.lock.json | cut -d' ' -f1)" = "$(jq -er .fingerprint keep/publication-complete.json)"
+          for arch in amd64 arm64; do
+            for pkg in snort3 snort3-dev snort3-dbgsym; do
+              test -s "keep/${pkg}_3.13.3.0-1+ubuntu26.04.63_${arch}.deb"
+            done
+          done
+          while IFS= read -r tag; do
+            [[ "$tag" =~ ^snort-3\.13\.3\.0-daq-v3\.0\.29\.0-11-[0-9]+$ ]]
+            test "$tag" != "$latest"
+            test "$tag" != "$keep"
+            echo "Eligible: $tag"
+            if [[ "$APPLY" == true ]]; then
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+              # Verify absence via the full release listing, preserving Git tags.
+              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+              echo "Deleted and verified: $tag"
+            fi
+          done < candidates.txt
+          echo "Cleanup mode: $APPLY"
+          echo "Candidate count: $(wc -l < candidates.txt)"
