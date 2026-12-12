@@ -17,6 +17,13 @@ mkdir -p "$root/usr/local" "$root/DEBIAN"
 docker cp "$cid:/usr/local/." "$root/usr/local/"
 # DAQ is supplied by its own packages; retain the runtime lookup symlink.
 test -L "$root/usr/local/lib/daq"
+# Move the DAQ lookup link into the Debian multiarch library directory.
+# DAQ modules themselves remain owned by the separate LibDAQ packages.
+multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+mkdir -p "$root/usr/lib/$multiarch"
+test "$(readlink "$root/usr/local/lib/daq")" = "/usr/lib/$multiarch/daq"
+# The target already is the canonical DAQ directory; do not install a self-link.
+rm "$root/usr/local/lib/daq"
 # Relocate packaged executables only; leave Docker image layout unchanged.
 mkdir -p "$root/usr/bin"
 cp -a "$root/usr/local/bin/." "$root/usr/bin/"
@@ -81,6 +88,10 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 70 (49027192562), a90da009533d2b5e09eb083d7f40f5de0b17ef89:
+# all six jobs passed; both native builds and six published checksums passed.
+# Remove redundant DAQ symlink from Debian payload; use canonical multiarch path.
+# Default discovery and remaining library relocation still require validation.
 # #40 / 48289748044: scheduled and manual unchanged-input skip.
 # #41 / 48419372047: recovery decision fixtures; full recovery pending.
 # #42 / 48438085345 / 13a75aa55094c4f1d323b57146722b69bba980c6:
@@ -250,7 +261,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
     exit 1
   fi
   snort --version
-  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  snort --daq-dir "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$ARCH" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" --daq-list > /tmp/modules
   cat /tmp/modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
   ldd /usr/bin/snort > /tmp/ldd
@@ -267,7 +278,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   done
   conf=/etc/snort/snort.lua
   test ! -e /usr/local/etc/snort/snort.lua
-  snort -T --daq-dir /usr/local/lib/daq -c "$conf"
+  snort -T --daq-dir "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$ARCH" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" -c "$conf"
   test -f "$conf"
   printf "\\n-- local administrator change\\n" >> "$conf"
   # Exercise a real dpkg version transition using an isolated older fixture.
@@ -306,7 +317,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   done
   apt-get install -y --no-install-recommends /out/snort3_*.deb
   snort --version
-  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  snort --daq-dir "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$ARCH" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" --daq-list > /tmp/modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
   echo "Native package reinstall, remove, purge and fresh reinstall passed: $ARCH"
   apt-get install -y --reinstall --no-install-recommends /out/split-candidates/snort3-split.deb
@@ -321,7 +332,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   snort --version
   # Exercise the actual production split runtime lifecycle, not only the monolith.
-  snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
+  snort --daq-dir "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$ARCH" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" --daq-list > /tmp/modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
   printf "\\n-- split runtime administrator change\\n" >> "$conf"
   apt-get remove -y snort3
