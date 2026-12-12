@@ -22,6 +22,13 @@ mkdir -p "$root/usr/bin"
 cp -a "$root/usr/local/bin/." "$root/usr/bin/"
 rm -rf "$root/usr/local/bin"
 test -x "$root/usr/bin/snort"
+# Move configuration into /etc; retain OpenAppID data at its existing path
+# until the resource migration. Docker source layout is not modified.
+mkdir -p "$root/etc/snort"
+find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -exec mv -t "$root/etc/snort" -- {} +
+test -s "$root/etc/snort/snort.lua"
+# Rewrite explicit references in configuration only; resource paths stay intact.
+find "$root/etc/snort" -type f -name '*.lua' -exec sed -i -E 's@/usr/local/etc/snort/([[:alnum:]_.-]+\.lua)@/etc/snort/\1@g' {} +
 deps=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (= \${Version})\n" libdaq3 libdaq3-modules')
 # System libraries use Ubuntu security-update-compatible minimum versions.
 system=$(docker run --rm --entrypoint sh snort-validation:local -ec '
@@ -109,7 +116,9 @@ test -n "$depends"
 # CI 67 (49008802045), f85e9bdc0d1b34096cd3fe56e497da62334f90fb:
 # both native builds and publication/promotion passed; six checksums verified.
 # Owner authorized Debian filesystem migration without interim compatibility.
-# First bounded migration: executable paths; configuration/library paths follow.
+# CI 68 (49017145991), 973701f4cf69308979a7c44212287a28eedfaaff:
+# native executable relocation, lifecycle, six checksums and promotion passed.
+# Next bounded migration: Lua configuration and explicit configuration test.
 # Strict Lintian and final compliant-package upgrade tests remain open.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
@@ -129,7 +138,7 @@ printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\n
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 # Preserve administrator-edited Lua configuration across upgrades and removal.
 # Exclude generated version/build metadata and OpenAppID data.
-find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/usr/local/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
+find "$root/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
 test -s "$root/DEBIAN/conffiles"
 # Use debhelper for payload checksums and final package assembly. Run on
 # the native Ubuntu target, not the older GitHub runner distribution.
@@ -204,7 +213,7 @@ docker run --rm --entrypoint sh \
   cp /tmp/snort3-dbgsym.deb /out/split-candidates/
   echo "Debug candidate build-ID and DWARF verified: $ARCH $buildid"
   rm debian/snort3-split/DEBIAN/md5sums
-  (cd debian/snort3-split && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+  (cd debian/snort3-split && find usr etc -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
   dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
   test -d /out/split-candidates
   cp /tmp/snort3-split.deb /tmp/snort3-dev.deb /out/split-candidates/
@@ -253,7 +262,9 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   for pkg in libdaq3 libdaq3-modules; do
     test "$(dpkg-query -W -f="\${db:Status-Status}" "$pkg")" = installed
   done
-  conf=/usr/local/etc/snort/snort.lua
+  conf=/etc/snort/snort.lua
+  test ! -e /usr/local/etc/snort/snort.lua
+  snort -T -c "$conf"
   test -f "$conf"
   printf "\\n-- local administrator change\\n" >> "$conf"
   # Exercise a real dpkg version transition using an isolated older fixture.
