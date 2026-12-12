@@ -230,13 +230,25 @@ jobs:
         run: |
           set -euo pipefail
           cd packages
+          # Phase 3 checkpoint: CI 61 (48834233685) passed all six jobs;
+          # both native architectures and all six published package checksums passed.
+          # Strict Lintian and historical upgrade acceptance remain open.
+          shopt -s nullglob
+          all_debs=(*.deb)
+          test "${#all_debs[@]}" = 6
+          expected_version="$SNORT-1+ubuntu26.04.$GITHUB_RUN_NUMBER"
           for arch in amd64 arm64; do
-            files=(snort3_*_"$arch".deb)
-            test "${#files[@]}" = 1
-            test "$(dpkg-deb -f "${files[0]}" Architecture)" = "$arch"
+            for pkg in snort3 snort3-dev snort3-dbgsym; do
+              files=("${pkg}_"*_"$arch".deb)
+              test "${#files[@]}" = 1
+              test "$(dpkg-deb -f "${files[0]}" Package)" = "$pkg"
+              test "$(dpkg-deb -f "${files[0]}" Architecture)" = "$arch"
+              test "$(dpkg-deb -f "${files[0]}" Version)" = "$expected_version"
+            done
             test -s "build-info-$arch.txt"
             grep -Fx "repository_commit=$GITHUB_SHA" "build-info-$arch.txt"
           done
+          echo "Validated six-package publication matrix: $expected_version"
           sha256sum *.deb build-info-*.txt versions.lock.json > SHA256SUMS
           tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
           existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft")
