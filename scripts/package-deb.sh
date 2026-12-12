@@ -17,6 +17,11 @@ mkdir -p "$root/usr/local" "$root/DEBIAN"
 docker cp "$cid:/usr/local/." "$root/usr/local/"
 # DAQ is supplied by its own packages; retain the runtime lookup symlink.
 test -L "$root/usr/local/lib/daq"
+# Relocate packaged executables only; leave Docker image layout unchanged.
+mkdir -p "$root/usr/bin"
+cp -a "$root/usr/local/bin/." "$root/usr/bin/"
+rm -rf "$root/usr/local/bin"
+test -x "$root/usr/bin/snort"
 deps=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (= \${Version})\n" libdaq3 libdaq3-modules')
 # System libraries use Ubuntu security-update-compatible minimum versions.
 system=$(docker run --rm --entrypoint sh snort-validation:local -ec '
@@ -101,7 +106,11 @@ test -n "$depends"
 # all six jobs green; native Lintian baseline collected on both arches.
 # CI 59 (48790239152), 1609e6e2bb8ad39c8f6a28e207b5a03adcdc8426:
 # all six jobs green; native split lifecycle and release checksum logs passed both arches.
-# Strict Lintian and historical upgrade remain open.
+# CI 67 (49008802045), f85e9bdc0d1b34096cd3fe56e497da62334f90fb:
+# both native builds and publication/promotion passed; six checksums verified.
+# Owner authorized Debian filesystem migration without interim compatibility.
+# First bounded migration: executable paths; configuration/library paths follow.
+# Strict Lintian and final compliant-package upgrade tests remain open.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
 Version: $version
@@ -114,7 +123,7 @@ Description: Snort 3 network intrusion detection and prevention system
  Built and tested natively for Ubuntu 26.04.
 EOF
 printf 'activate-noawait ldconfig\n' > "$root/DEBIAN/triggers"
-chmod 755 "$root/usr/local/bin/appid_detector_builder.sh"
+chmod 755 "$root/usr/bin/appid_detector_builder.sh"
 mkdir -p "$root/usr/share/doc/snort3"
 printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\narchitecture=%s\ndistro=ubuntu-26.04\nworkflow_run=%s\n' "$GITHUB_SHA" "$snort" "$daq" "$ml" "$arch" "$GITHUB_RUN_ID" > "$root/usr/share/doc/snort3/build-info.txt"
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
@@ -172,7 +181,7 @@ docker run --rm --entrypoint sh \
   done
   # Validate debug extraction independently before changing production ELF files.
   # Build-ID lookup is the standard debugger discovery mechanism.
-  binary=debian/snort3-split/usr/local/bin/snort
+  binary=debian/snort3-split/usr/bin/snort
   buildid=$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")
   test -n "$buildid"
   case "$buildid" in *[!0-9a-f]*) exit 1;; esac
@@ -220,6 +229,8 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   printf "%s\n" "path-include=/usr/share/doc/snort3/build-info.txt" > /etc/dpkg/dpkg.cfg.d/zz-snort-validation
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
   test -s /usr/share/doc/snort3/build-info.txt
+  test "$(command -v snort)" = /usr/bin/snort
+  test ! -e /usr/local/bin/snort
   # Preserve diagnostic output and distinguish verification errors from mismatches.
   verification=$(dpkg -V snort3 2>&1) || { printf "%s\n" "$verification" >&2; exit 1; }
   if test -n "$verification"; then
@@ -230,7 +241,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --daq-dir /usr/local/lib/daq --daq-list > /tmp/modules
   cat /tmp/modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
-  ldd /usr/local/bin/snort > /tmp/ldd
+  ldd /usr/bin/snort > /tmp/ldd
   cat /tmp/ldd
   ! grep -q "not found" /tmp/ldd
   ! dpkg-query -W libdaq3-dev
@@ -268,7 +279,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --version
   apt-get remove -y snort3
   grep -q "local administrator change" "$conf"
-  ! test -e /usr/local/bin/snort
+  ! test -e /usr/bin/snort
   apt-get purge -y snort3
   ! test -e "$conf"
   if dpkg-query -W -f="\${db:Status-Status}" snort3 2>/dev/null | grep -Eq "^(installed|config-files)$"; then
@@ -301,7 +312,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   printf "\\n-- split runtime administrator change\\n" >> "$conf"
   apt-get remove -y snort3
   grep -q "split runtime administrator change" "$conf"
-  ! test -e /usr/local/bin/snort
+  ! test -e /usr/bin/snort
   apt-get purge -y snort3
   ! test -e "$conf"
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-split.deb
