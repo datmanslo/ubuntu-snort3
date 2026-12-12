@@ -25,8 +25,9 @@ test -x "$root/usr/bin/snort"
 # Move configuration into /etc; retain OpenAppID data at its existing path
 # until the resource migration. Docker source layout is not modified.
 mkdir -p "$root/etc/snort"
-find "$root/usr/local/etc/snort" -maxdepth 1 -type f -name '*.lua' -exec mv -t "$root/etc/snort" -- {} +
+find "$root/usr/local/etc/snort" -maxdepth 1 -type f \( -name '*.lua' -o -name '*.rules' \) -exec mv -t "$root/etc/snort" -- {} +
 test -s "$root/etc/snort/snort.lua"
+test -s "$root/etc/snort/file_magic.rules"
 # Rewrite explicit references in configuration only; resource paths stay intact.
 find "$root/etc/snort" -type f -name '*.lua' -exec sed -i -E 's@/usr/local/etc/snort/([[:alnum:]_.-]+\.lua)@/etc/snort/\1@g' {} +
 deps=$(docker run --rm --entrypoint sh snort-validation:local -ec 'dpkg-query -W -f="\${Package} (= \${Version})\n" libdaq3 libdaq3-modules')
@@ -116,6 +117,8 @@ test -n "$depends"
 # CI 67 (49008802045), f85e9bdc0d1b34096cd3fe56e497da62334f90fb:
 # both native builds and publication/promotion passed; six checksums verified.
 # Owner authorized Debian filesystem migration without interim compatibility.
+# CI 69 (49021127704): both native config tests failed on missing file_magic.rules
+# and default DAQ discovery. Move companion rules and use verified DAQ directory.
 # CI 68 (49017145991), 973701f4cf69308979a7c44212287a28eedfaaff:
 # native executable relocation, lifecycle, six checksums and promotion passed.
 # Next bounded migration: Lua configuration and explicit configuration test.
@@ -264,7 +267,7 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   done
   conf=/etc/snort/snort.lua
   test ! -e /usr/local/etc/snort/snort.lua
-  snort -T -c "$conf"
+  snort -T --daq-dir /usr/local/lib/daq -c "$conf"
   test -f "$conf"
   printf "\\n-- local administrator change\\n" >> "$conf"
   # Exercise a real dpkg version transition using an isolated older fixture.
