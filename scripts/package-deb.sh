@@ -88,6 +88,8 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 81 (49102728940), ab977821: both native jobs failed after debug package install;
+# legacy single-file assertion cannot handle eight paths. Validate every path and purge.
 # CI 80 (49097201389), e538ada683164a58fbfd4a12b4e7b775a5554dd4:
 # all six jobs passed; raw native logs confirm main executable stripping removed its Lintian error.
 # Extend detached symbol preservation and stripping to seven remaining runtime ELF files.
@@ -471,10 +473,15 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/local/include/snort/framework/module.h
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
   test "$(dpkg-query -W -f="\${Version}" snort3-dbgsym)" = "$current"
-  debug_file=$(dpkg -L snort3-dbgsym | grep -E "/[0-9a-f]+\\.debug$")
-  test -s "$debug_file"
+  dpkg -L snort3-dbgsym | grep -E "/[0-9a-f]+\\.debug$" > /tmp/snort-debug-files
+  test "$(wc -l < /tmp/snort-debug-files)" -eq 8
+  while IFS= read -r debug_file; do
+    test -s "$debug_file"
+  done < /tmp/snort-debug-files
   apt-get purge -y snort3-dbgsym
-  test ! -e "$debug_file"
+  while IFS= read -r debug_file; do
+    test ! -e "$debug_file"
+  done < /tmp/snort-debug-files
   snort --version
   echo "Native debug candidate install and purge passed: $ARCH"
   test -s /usr/share/snort/odp/version.conf
