@@ -88,6 +88,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 71 (49033196013), c5269208bb9d0dc072ab7f9636183908ffa59478:
+# native split lifecycle and all six jobs passed; Lintian header paths remain.
+# Move development headers and update pkg-config includedir; validate natively.
 # CI 70 (49027192562), a90da009533d2b5e09eb083d7f40f5de0b17ef89:
 # all six jobs passed; both native builds and six published checksums passed.
 # Remove redundant DAQ symlink from Debian payload; use canonical multiarch path.
@@ -202,6 +205,14 @@ docker run --rm --entrypoint sh \
     rm "debian/snort3-split/$rel"
     test ! -e "debian/snort3-split/$rel"
   done
+  # Move development headers only after removing their original runtime copies.
+  # Keep runtime Lua resources and library metadata unchanged in this step.
+  mkdir -p debian/snort3-dev/usr/include
+  cp -a debian/snort3-dev/usr/local/include/. debian/snort3-dev/usr/include/
+  rm -rf debian/snort3-dev/usr/local/include
+  test -d debian/snort3-dev/usr/include/snort
+  find debian/snort3-dev/usr/local/lib/pkgconfig -name "*.pc" -type f -exec sed -i -e "s@^includedir=.*@includedir=/usr/include@" -e "s@/usr/local/include@/usr/include@g" {} +
+  dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   # Validate debug extraction independently before changing production ELF files.
   # Build-ID lookup is the standard debugger discovery mechanism.
   binary=debian/snort3-split/usr/bin/snort
@@ -325,10 +336,13 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --version
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
   test -s /usr/local/lib/pkgconfig/snort.pc
+  test -d /usr/include/snort
+  test ! -e /usr/local/include/snort/framework/module.h
   dev_version=$(dpkg-query -W -f="\${Version}" snort3-dev)
   printf "Development package version: %s; expected: %s\n" "$dev_version" "$current"
   test "$dev_version" = "$current"
   apt-get purge -y snort3-dev
+  test ! -e /usr/include/snort/framework/module.h
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   snort --version
   # Exercise the actual production split runtime lifecycle, not only the monolith.
@@ -345,6 +359,8 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/local/lib/pkgconfig/snort.pc
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
   test -s /usr/local/lib/pkgconfig/snort.pc
+  test -d /usr/include/snort
+  test ! -e /usr/local/include/snort/framework/module.h
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
   test "$(dpkg-query -W -f="\${Version}" snort3-dbgsym)" = "$current"
   debug_file=$(dpkg -L snort3-dbgsym | grep -E "/[0-9a-f]+\\.debug$")
