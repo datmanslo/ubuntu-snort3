@@ -94,6 +94,9 @@ test -n "$depends"
 # CI 70 (49027192562), a90da009533d2b5e09eb083d7f40f5de0b17ef89:
 # all six jobs passed; both native builds and six published checksums passed.
 # Remove redundant DAQ symlink from Debian payload; use canonical multiarch path.
+# CI 74 (49055391550), 7b55d4a6b3112d7cbdbe8673c4ae9cc2e7c7c26c:
+# all six jobs green; native split lifecycle and six published checksums passed.
+# Next: immutable OpenAppID resources and generated metadata relocation.
 # CI 73 (49050115118): both native builds failed in pkg-config sed; shell expanded $@.
 # Escape the regex end anchor inside the double-quoted sed expression. Publication skipped.
 # Default discovery and remaining library relocation still require validation.
@@ -228,6 +231,16 @@ docker run --rm --entrypoint sh \
   # Runtime LibML must follow its development metadata.
   mkdir -p "debian/snort3-split/usr/lib/$triplet"
   mv debian/snort3-split/usr/local/lib/libml.so "debian/snort3-split/usr/lib/$triplet/"
+  # Move immutable OpenAppID resources out of the local administrator hierarchy.
+  mkdir -p debian/snort3-split/usr/share/snort
+  mv debian/snort3-split/usr/local/etc/snort/odp debian/snort3-split/usr/share/snort/
+  test -s debian/snort3-split/usr/share/snort/odp/version.conf
+  find debian/snort3-split/etc/snort -type f -name "*.lua" -exec sed -i "s@/usr/local/etc/snort/odp@/usr/share/snort/odp@g" {} +
+  # Keep generated build metadata with the package documentation.
+  mv debian/snort3-split/usr/local/etc/snort/version.txt debian/snort3-split/usr/share/doc/snort3/
+  mv debian/snort3-split/usr/local/etc/snort/libdaq-build-info.txt debian/snort3-split/usr/share/doc/snort3/
+  rmdir debian/snort3-split/usr/local/etc/snort debian/snort3-split/usr/local/etc
+
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   # Validate debug extraction independently before changing production ELF files.
   # Build-ID lookup is the standard debugger discovery mechanism.
@@ -391,6 +404,10 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e "$debug_file"
   snort --version
   echo "Native debug candidate install and purge passed: $ARCH"
+  test -s /usr/share/snort/odp/version.conf
+  test ! -e /usr/local/etc/snort/odp
+  snort -T --daq-dir "/usr/lib/$triplet/daq" -c "$conf"
+  echo "Native relocated OpenAppID resource and configuration validation passed: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
