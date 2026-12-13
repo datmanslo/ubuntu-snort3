@@ -136,6 +136,8 @@ test -n "$depends"
 # CI 68 (49017145991), 973701f4cf69308979a7c44212287a28eedfaaff:
 # native executable relocation, lifecycle, six checksums and promotion passed.
 # Next bounded migration: Lua configuration and explicit configuration test.
+# CI 72 (49044640449), 2433b5a34f8a26bca7ae5891cb645ae52a287449:
+# native header migration and split lifecycle passed both arches; six checksums verified.
 # Strict Lintian and final compliant-package upgrade tests remain open.
 cat > "$root/DEBIAN/control" <<EOF
 Package: snort3
@@ -212,6 +214,18 @@ docker run --rm --entrypoint sh \
   rm -rf debian/snort3-dev/usr/local/include
   test -d debian/snort3-dev/usr/include/snort
   find debian/snort3-dev/usr/local/lib/pkgconfig -name "*.pc" -type f -exec sed -i -e "s@^includedir=.*@includedir=/usr/include@" -e "s@/usr/local/include@/usr/include@g" {} +
+  # Move development archives and pkg-config metadata after payload separation.
+  triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+  devlib="debian/snort3-dev/usr/lib/$triplet"
+  mkdir -p "$devlib"
+  mv debian/snort3-dev/usr/local/lib/*.a "$devlib/"
+  mv debian/snort3-dev/usr/local/lib/pkgconfig "$devlib/"
+  find "$devlib/pkgconfig" -name "*.pc" -type f -exec sed -i -e "s@^prefix=/usr/local$@prefix=/usr@" -e "s@^libdir=.*@libdir=/usr/lib/$triplet@" -e "s@/usr/local/lib@/usr/lib/$triplet@g" {} +
+  test -s "$devlib/pkgconfig/snort.pc"
+  test -s "$devlib/libapi_def.a"
+  # Runtime LibML must follow its development metadata.
+  mkdir -p "debian/snort3-split/usr/lib/$triplet"
+  mv debian/snort3-split/usr/local/lib/libml.so "debian/snort3-split/usr/lib/$triplet/"
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   # Validate debug extraction independently before changing production ELF files.
   # Build-ID lookup is the standard debugger discovery mechanism.
@@ -255,6 +269,7 @@ docker run --rm --entrypoint sh \
 # Fresh container: fetch and verify the same LibDAQ release before installing.
 docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-daq.sh:ro" -e DAQ="$daq" -e ARCH="$arch" -e LIBDAQ_CHECKSUM_SHA256="${LIBDAQ_CHECKSUM_SHA256:?}" "ubuntu:26.04${BASE_DIGEST:?}" sh -ec '
   test "$(dpkg --print-architecture)" = "$ARCH"
+  case "$ARCH" in amd64) triplet=x86_64-linux-gnu;; arm64) triplet=aarch64-linux-gnu;; *) exit 1;; esac
   apt-get update
   apt-get install -y --no-install-recommends curl ca-certificates
   sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
@@ -332,18 +347,23 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb; do grep -E "^$m\\(" /tmp/modules; done
   echo "Native package reinstall, remove, purge and fresh reinstall passed: $ARCH"
   apt-get install -y --reinstall --no-install-recommends /out/split-candidates/snort3-split.deb
-  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  test ! -e /usr/lib/$triplet/pkgconfig/snort.pc
   snort --version
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
-  test -s /usr/local/lib/pkgconfig/snort.pc
+  test -s /usr/lib/$triplet/pkgconfig/snort.pc
   test -d /usr/include/snort
+  test -s "/usr/lib/$triplet/libapi_def.a"
+  test -s "/usr/lib/$triplet/libml.so"
+  ! test -e /usr/local/lib/libml.so
+  ldd /usr/bin/snort > /tmp/split-ldd
+  ! grep -q "not found" /tmp/split-ldd
   test ! -e /usr/local/include/snort/framework/module.h
   dev_version=$(dpkg-query -W -f="\${Version}" snort3-dev)
   printf "Development package version: %s; expected: %s\n" "$dev_version" "$current"
   test "$dev_version" = "$current"
   apt-get purge -y snort3-dev
   test ! -e /usr/include/snort/framework/module.h
-  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  test ! -e /usr/lib/$triplet/pkgconfig/snort.pc
   snort --version
   # Exercise the actual production split runtime lifecycle, not only the monolith.
   snort --daq-dir "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$ARCH" in amd64) echo x86_64-linux-gnu;; arm64) echo aarch64-linux-gnu;; esac)/daq" --daq-list > /tmp/modules
@@ -356,9 +376,9 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   ! test -e "$conf"
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-split.deb
   snort --version
-  test ! -e /usr/local/lib/pkgconfig/snort.pc
+  test ! -e /usr/lib/$triplet/pkgconfig/snort.pc
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
-  test -s /usr/local/lib/pkgconfig/snort.pc
+  test -s /usr/lib/$triplet/pkgconfig/snort.pc
   test -d /usr/include/snort
   test ! -e /usr/local/include/snort/framework/module.h
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
