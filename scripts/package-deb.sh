@@ -88,6 +88,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 76 (49065680025), 3bf9ae19af117ffff3da36856911381c72536010:
+# all six jobs passed; both native logs confirm internal DAQ discovery.
+# Remaining local include resources and missing Debian changelogs addressed next.
 # CI 71 (49033196013), c5269208bb9d0dc072ab7f9636183908ffa59478:
 # native split lifecycle and all six jobs passed; Lintian header paths remain.
 # Move development headers and update pkg-config includedir; validate natively.
@@ -248,6 +251,22 @@ docker run --rm --entrypoint sh \
   mv debian/snort3-split/usr/local/lib/snort/daq "debian/snort3-split/usr/lib/$triplet/snort/"
   test -s "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_file.so"
   test -s "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_hext.so"
+  # Preserve remaining upstream extension sources at standard include paths.
+  for rel in snort/lua/snort_plugin.lua snort/network_inspectors/appid/mp_data_bus.cc; do
+    src="debian/snort3-split/usr/local/include/$rel"
+    dst="debian/snort3-split/usr/include/$rel"
+    test -f "$src"
+    mkdir -p "$(dirname "$dst")"
+    test ! -e "$dst"
+    mv "$src" "$dst"
+  done
+  # Install Debian changelog for each binary package.
+  for pkg in snort3 snort3-dev snort3-dbgsym; do
+    stage="debian/$pkg"
+    if test "$pkg" = snort3; then stage=debian/snort3-split; fi
+    mkdir -p "$stage/usr/share/doc/$pkg"
+    gzip -n -9 -c debian/changelog > "$stage/usr/share/doc/$pkg/changelog.Debian.gz"
+  done
   # Preserve any upstream manual pages in the standard hierarchy.
   if test -d debian/snort3-split/usr/local/man; then
     mkdir -p debian/snort3-split/usr/share/man
@@ -428,6 +447,11 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   snort --daq-dir "/usr/lib/$triplet/daq" --daq-dir "/usr/lib/$triplet/snort/daq" --daq-list > /tmp/all-daq-modules
   for m in afpacket bpf dump fst nfq pcap savefile trace gwlb file hext; do grep -E "^$m\\(" /tmp/all-daq-modules; done
   echo "Native relocated internal DAQ modules validated: $ARCH"
+  for rel in snort/lua/snort_plugin.lua snort/network_inspectors/appid/mp_data_bus.cc; do
+    test -s "/usr/include/$rel"
+    test ! -e "/usr/local/include/$rel"
+  done
+  echo "Native extension resource relocation validated: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
