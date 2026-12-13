@@ -96,7 +96,10 @@ test -n "$depends"
 # Remove redundant DAQ symlink from Debian payload; use canonical multiarch path.
 # CI 74 (49055391550), 7b55d4a6b3112d7cbdbe8673c4ae9cc2e7c7c26c:
 # all six jobs green; native split lifecycle and six published checksums passed.
-# Next: immutable OpenAppID resources and generated metadata relocation.
+# CI 75 (49060584712), c2102b45bf2d94b21f19eca6520af999cfe33e98:
+# all six jobs passed; relocated OpenAppID and split lifecycle passed both arches;
+# all six published package checksums verified. Lintian still reports local paths.
+# Move internal DAQ modules and upstream man hierarchy; validate discovery.
 # CI 73 (49050115118): both native builds failed in pkg-config sed; shell expanded $@.
 # Escape the regex end anchor inside the double-quoted sed expression. Publication skipped.
 # Default discovery and remaining library relocation still require validation.
@@ -240,6 +243,18 @@ docker run --rm --entrypoint sh \
   mv debian/snort3-split/usr/local/etc/snort/version.txt debian/snort3-split/usr/share/doc/snort3/
   mv debian/snort3-split/usr/local/etc/snort/libdaq-build-info.txt debian/snort3-split/usr/share/doc/snort3/
   rmdir debian/snort3-split/usr/local/etc/snort debian/snort3-split/usr/local/etc
+  # Move internal DAQ plugins without changing ownership of external LibDAQ modules.
+  mkdir -p "debian/snort3-split/usr/lib/$triplet/snort"
+  mv debian/snort3-split/usr/local/lib/snort/daq "debian/snort3-split/usr/lib/$triplet/snort/"
+  test -s "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_file.so"
+  test -s "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_hext.so"
+  # Preserve any upstream manual pages in the standard hierarchy.
+  if test -d debian/snort3-split/usr/local/man; then
+    mkdir -p debian/snort3-split/usr/share/man
+    cp -a debian/snort3-split/usr/local/man/. debian/snort3-split/usr/share/man/
+    rm -rf debian/snort3-split/usr/local/man
+  fi
+
 
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   # Validate debug extraction independently before changing production ELF files.
@@ -408,6 +423,11 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/local/etc/snort/odp
   snort -T --daq-dir "/usr/lib/$triplet/daq" -c "$conf"
   echo "Native relocated OpenAppID resource and configuration validation passed: $ARCH"
+  test ! -e /usr/local/lib/snort/daq
+  test ! -e /usr/local/man
+  snort --daq-dir "/usr/lib/$triplet/daq" --daq-dir "/usr/lib/$triplet/snort/daq" --daq-list > /tmp/all-daq-modules
+  for m in afpacket bpf dump fst nfq pcap savefile trace gwlb file hext; do grep -E "^$m\\(" /tmp/all-daq-modules; done
+  echo "Native relocated internal DAQ modules validated: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
