@@ -88,6 +88,10 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 79 (49091610430), 7075876bf51542a0bb00d7ce43087f380eda8acb:
+# all six jobs passed; both native logs verify rule conffiles and clean lifecycle.
+# Publication logs verify all six package checksums. Lintian still flags unstripped ELF.
+# Strip the main executable after detached DWARF extraction; preserve its build ID.
 # CI 78 (49075741219), 3dd3b50af080bbd20faf04bfa1e35c2a74b1e6eb:
 # all six jobs passed; native extension relocation verified in both raw logs.
 # Lintian reports residual local directories and two unregistered rule conffiles.
@@ -303,7 +307,7 @@ docker run --rm --entrypoint sh \
   test "$(readelf -n "$debug" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
   readelf -SW "$debug" > /tmp/snort-debug-sections
   grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-debug-sections
-  strip --strip-debug "$binary"
+  strip --strip-unneeded "$binary"
   test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
   readelf -SW "$binary" > /tmp/snort-runtime-sections
   if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
