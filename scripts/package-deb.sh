@@ -94,6 +94,8 @@ test -n "$depends"
 # CI 70 (49027192562), a90da009533d2b5e09eb083d7f40f5de0b17ef89:
 # all six jobs passed; both native builds and six published checksums passed.
 # Remove redundant DAQ symlink from Debian payload; use canonical multiarch path.
+# CI 73 (49050115118): both native builds failed in pkg-config sed; shell expanded $@.
+# Escape the regex end anchor inside the double-quoted sed expression. Publication skipped.
 # Default discovery and remaining library relocation still require validation.
 # #40 / 48289748044: scheduled and manual unchanged-input skip.
 # #41 / 48419372047: recovery decision fixtures; full recovery pending.
@@ -220,7 +222,7 @@ docker run --rm --entrypoint sh \
   mkdir -p "$devlib"
   mv debian/snort3-dev/usr/local/lib/*.a "$devlib/"
   mv debian/snort3-dev/usr/local/lib/pkgconfig "$devlib/"
-  find "$devlib/pkgconfig" -name "*.pc" -type f -exec sed -i -e "s@^prefix=/usr/local$@prefix=/usr@" -e "s@^libdir=.*@libdir=/usr/lib/$triplet@" -e "s@/usr/local/lib@/usr/lib/$triplet@g" {} +
+  find "$devlib/pkgconfig" -name "*.pc" -type f -exec sed -i -e "s@^prefix=/usr/local\$@prefix=/usr@" -e "s@^libdir=.*@libdir=/usr/lib/$triplet@" -e "s@/usr/local/lib@/usr/lib/$triplet@g" {} +
   test -s "$devlib/pkgconfig/snort.pc"
   test -s "$devlib/libapi_def.a"
   # Runtime LibML must follow its development metadata.
