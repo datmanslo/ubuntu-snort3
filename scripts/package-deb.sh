@@ -88,6 +88,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 80 (49097201389), e538ada683164a58fbfd4a12b4e7b775a5554dd4:
+# all six jobs passed; raw native logs confirm main executable stripping removed its Lintian error.
+# Extend detached symbol preservation and stripping to seven remaining runtime ELF files.
 # CI 79 (49091610430), 7075876bf51542a0bb00d7ce43087f380eda8acb:
 # all six jobs passed; both native logs verify rule conffiles and clean lifecycle.
 # Publication logs verify all six package checksums. Lintian still flags unstripped ELF.
@@ -311,7 +314,28 @@ docker run --rm --entrypoint sh \
   test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$buildid"
   readelf -SW "$binary" > /tmp/snort-runtime-sections
   if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
-  printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort executable debug symbols" " Detached debugging information for the matching Snort runtime." > debian/snort3-dbgsym/DEBIAN/control
+  # Preserve detached symbols for the remaining runtime ELF payloads.
+  for binary in debian/snort3-split/usr/bin/show_flows debian/snort3-split/usr/bin/snort2lua debian/snort3-split/usr/bin/u2boat debian/snort3-split/usr/bin/u2spewfoo "debian/snort3-split/usr/lib/$triplet/libml.so" "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_file.so" "debian/snort3-split/usr/lib/$triplet/snort/daq/daq_hext.so"; do
+    test -f "$binary"
+    id=$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")
+    test -n "$id"
+    case "$id" in *[!0-9a-f]*) exit 1;; esac
+    p=$(printf "%s" "$id" | cut -c1-2)
+    q=$(printf "%s" "$id" | cut -c3-)
+    test -n "$q"
+    detached="debian/snort3-dbgsym/usr/lib/debug/.build-id/$p/$q.debug"
+    mkdir -p "$(dirname "$detached")"
+    test ! -e "$detached"
+    objcopy --only-keep-debug "$binary" "$detached"
+    test -s "$detached"
+    test "$(readelf -n "$detached" | awk "/Build ID:/ {print \$3; exit}")" = "$id"
+    strip --strip-unneeded "$binary"
+    test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$id"
+    readelf -SW "$binary" > /tmp/snort-runtime-sections
+    if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
+    echo "Runtime ELF detached symbols and build ID verified: $ARCH $binary $id"
+  done
+  printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort runtime debug symbols" " Detached debugging information for the matching Snort runtime." > debian/snort3-dbgsym/DEBIAN/control
   dpkg-deb --root-owner-group -b debian/snort3-dbgsym /tmp/snort3-dbgsym.deb
   cp /tmp/snort3-dbgsym.deb /out/split-candidates/
   echo "Debug candidate build-ID and DWARF verified: $ARCH $buildid"
