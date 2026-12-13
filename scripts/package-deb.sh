@@ -88,6 +88,10 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 78 (49075741219), 3dd3b50af080bbd20faf04bfa1e35c2a74b1e6eb:
+# all six jobs passed; native extension relocation verified in both raw logs.
+# Lintian reports residual local directories and two unregistered rule conffiles.
+# Remove only empty local directories and register rule files; reject residual payload.
 # CI 76 (49065680025), 3bf9ae19af117ffff3da36856911381c72536010:
 # all six jobs passed; both native logs confirm internal DAQ discovery.
 # Remaining local include resources and missing Debian changelogs addressed next.
@@ -168,7 +172,7 @@ printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\n
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 # Preserve administrator-edited Lua configuration across upgrades and removal.
 # Exclude generated version/build metadata and OpenAppID data.
-find "$root/etc/snort" -maxdepth 1 -type f -name '*.lua' -printf '/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
+find "$root/etc/snort" -maxdepth 1 -type f \( -name '*.lua' -o -name '*.rules' \) -printf '/etc/snort/%f\n' | LC_ALL=C sort > "$root/DEBIAN/conffiles"
 test -s "$root/DEBIAN/conffiles"
 # Use debhelper for payload checksums and final package assembly. Run on
 # the native Ubuntu target, not the older GitHub runner distribution.
@@ -275,6 +279,13 @@ docker run --rm --entrypoint sh \
   fi
 
 
+  # Remove empty directories left by the completed filesystem migration.
+  for stage in debian/snort3-split debian/snort3-dev; do
+    if test -d "$stage/usr/local"; then
+      find "$stage/usr/local" -depth -type d -empty -delete
+    fi
+    test ! -e "$stage/usr/local"
+  done
   dpkg-deb --root-owner-group -b debian/snort3-dev /tmp/snort3-dev.deb
   # Validate debug extraction independently before changing production ELF files.
   # Build-ID lookup is the standard debugger discovery mechanism.
@@ -452,6 +463,11 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
     test ! -e "/usr/local/include/$rel"
   done
   echo "Native extension resource relocation validated: $ARCH"
+  dpkg-query -W -f="\${Conffiles}" snort3 > /tmp/snort-conffiles
+  for rule in file_magic.rules sensitive_data.rules; do
+    grep -F "/etc/snort/$rule " /tmp/snort-conffiles
+  done
+  echo "Native rule conffile registration validated: $ARCH"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
