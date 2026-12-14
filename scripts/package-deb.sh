@@ -85,7 +85,8 @@ echo "dpkg-shlibdeps: $shlibs"
 # Preserve unfamiliar dependency syntax unchanged.
 declare -A minimum=() exact=()
 declare -a other=()
-minimum_pattern='^([a-z0-9.+:-]+) \(>= ([^[:space:]]+)\)
+minimum_pattern='^([a-z0-9.+:-]+) \(>= ([^[:space:]]+)\)$'
+exact_pattern='^([a-z0-9.+:-]+) \(= ([^[:space:]]+)\)$'
 while IFS= read -r clause; do
   if [[ $clause =~ $minimum_pattern ]]; then
     pkg=${BASH_REMATCH[1]}
