@@ -88,6 +88,9 @@ depends=$(printf '%s\n%s\n%s\n' "$deps" "$system" "$shlibs" |
   awk 'NF && !seen[$0]++' | paste -sd, -)
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 82 (49108323698), 29c85c81: push workflow successful.
+# Replace fixed debug count with exact candidate/installed inventory comparison;
+# native acceptance of this change pending.
 # CI 81 (49102728940), ab977821: both native jobs failed after debug package install;
 # legacy single-file assertion cannot handle eight paths. Validate every path and purge.
 # CI 80 (49097201389), e538ada683164a58fbfd4a12b4e7b775a5554dd4:
@@ -474,7 +477,13 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dbgsym.deb
   test "$(dpkg-query -W -f="\${Version}" snort3-dbgsym)" = "$current"
   dpkg -L snort3-dbgsym | grep -E "/[0-9a-f]+\\.debug$" > /tmp/snort-debug-files
-  test "$(wc -l < /tmp/snort-debug-files)" -eq 8
+  # Compare installed debug paths with the exact candidate payload.
+  dpkg-deb --fsys-tarfile /out/split-candidates/snort3-dbgsym.deb |
+    tar -tf - | grep -E "^\./usr/lib/debug/\.build-id/[0-9a-f]+/[0-9a-f]+\.debug$" |
+    cut -c2- | LC_ALL=C sort > /tmp/snort-expected-debug-files
+  test -s /tmp/snort-expected-debug-files
+  LC_ALL=C sort /tmp/snort-debug-files > /tmp/snort-installed-debug-files
+  cmp /tmp/snort-expected-debug-files /tmp/snort-installed-debug-files
   while IFS= read -r debug_file; do
     test -s "$debug_file"
   done < /tmp/snort-debug-files
