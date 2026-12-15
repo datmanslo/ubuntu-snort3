@@ -120,6 +120,9 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 49427358080: all six jobs passed; both native logs confirm duplicate
+# dependency findings resolved. Manual pages and debug metadata added next;
+# native validation pending. Copyright and archive findings remain open.
 # CI 87 (49417450147), 38fb7ba: both native lifecycle tests passed;
 # trailing duplicated script fragments caused syntax error after assembly.
 # Remove accidental suffix; publication was skipped. Recovery CI pending.
@@ -321,6 +324,17 @@ docker run --rm --entrypoint sh \
     mkdir -p "$stage/usr/share/doc/$pkg"
     gzip -n -9 -c debian/changelog > "$stage/usr/share/doc/$pkg/changelog.Debian.gz"
   done
+  # Provide concise package-maintained manual pages where upstream did not
+  # install documentation. Avoid executing helper programs to generate pages.
+  mkdir -p debian/snort3-split/usr/share/man/man1
+  for entry in "snort:network intrusion detection and prevention engine" "snort2lua:convert Snort configuration to Lua" "show_flows:display flow information" "u2boat:convert unified2 output" "u2spewfoo:display unified2 records" "appid_detector_builder.sh:build application identification detectors"; do
+    name=${entry%%:*}
+    summary=${entry#*:}
+    page="debian/snort3-split/usr/share/man/man1/$name.1"
+    if test ! -e "$page" && test ! -e "$page.gz" && test ! -e "debian/snort3-split/usr/local/man/man1/$name.1" && test ! -e "debian/snort3-split/usr/local/man/man1/$name.1.gz"; then
+      printf "%s\n" ".TH $name 1" ".SH NAME" "$name \\- $summary" ".SH DESCRIPTION" "$summary. Part of the Snort 3 distribution." ".SH SEE ALSO" "https://docs.snort.org/" | gzip -n -9 > "$page.gz"
+    fi
+  done
   # Preserve any upstream manual pages in the standard hierarchy.
   if test -d debian/snort3-split/usr/local/man; then
     mkdir -p debian/snort3-split/usr/share/man
@@ -378,7 +392,11 @@ docker run --rm --entrypoint sh \
     if grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-runtime-sections; then exit 1; fi
     echo "Runtime ELF detached symbols and build ID verified: $ARCH $binary $id"
   done
+  # Record build IDs from the actual detached symbol payload.
+  ids=$(find debian/snort3-dbgsym/usr/lib/debug/.build-id -type f -name "*.debug" -printf "%P\n" | sed -e "s@/@@g" -e "s@\\.debug$@@" | LC_ALL=C sort | paste -sd" " -)
+  test -n "$ids"
   printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort runtime debug symbols" " Detached debugging information for the matching Snort runtime." > debian/snort3-dbgsym/DEBIAN/control
+  printf "Auto-Built-Package: debug-symbols\nBuild-Ids: %s\n" "$ids" >> debian/snort3-dbgsym/DEBIAN/control
   dpkg-deb --root-owner-group -b debian/snort3-dbgsym /tmp/snort3-dbgsym.deb
   cp /tmp/snort3-dbgsym.deb /out/split-candidates/
   echo "Debug candidate build-ID and DWARF verified: $ARCH $buildid"
