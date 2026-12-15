@@ -120,6 +120,8 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 89 (49453528756): both native jobs failed in build-ID sed expansion;
+# publication skipped. Use shell suffix removal and tr instead; recovery pending.
 # CI 49427358080: all six jobs passed; both native logs confirm duplicate
 # dependency findings resolved. Manual pages and debug metadata added next;
 # native validation pending. Copyright and archive findings remain open.
@@ -393,7 +395,7 @@ docker run --rm --entrypoint sh \
     echo "Runtime ELF detached symbols and build ID verified: $ARCH $binary $id"
   done
   # Record build IDs from the actual detached symbol payload.
-  ids=$(find debian/snort3-dbgsym/usr/lib/debug/.build-id -type f -name "*.debug" -printf "%P\n" | sed -e "s@/@@g" -e "s@\\.debug$@@" | LC_ALL=C sort | paste -sd" " -)
+  ids=$(find debian/snort3-dbgsym/usr/lib/debug/.build-id -type f -name "*.debug" -printf "%P\n" | while IFS= read -r rel; do id=${rel%.debug}; printf "%s\n" "$id" | tr -d /; done | LC_ALL=C sort | paste -sd" " -)
   test -n "$ids"
   printf "%s\n" "Package: snort3-dbgsym" "Version: $VERSION" "Architecture: $ARCH" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Section: debug" "Priority: optional" "Depends: snort3 (= $VERSION)" "Description: Snort runtime debug symbols" " Detached debugging information for the matching Snort runtime." > debian/snort3-dbgsym/DEBIAN/control
   printf "Auto-Built-Package: debug-symbols\nBuild-Ids: %s\n" "$ids" >> debian/snort3-dbgsym/DEBIAN/control
