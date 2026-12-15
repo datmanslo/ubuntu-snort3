@@ -120,6 +120,9 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 93 (49527317930): all six jobs passed; native logs show archive member
+# format still unknown because file was absent. Install file explicitly and
+# report member format; copyright and strict Lintian acceptance remain open.
 # CI 92 (49516548080): both native jobs failed parsing nested sh payload;
 # use POSIX redirection and double quotes inside outer single-quoted script.
 # Publication skipped; native recovery pending.
@@ -245,7 +248,7 @@ docker run --rm --entrypoint sh \
   -v "$root:/stage" -v "$PWD/packages:/out" \
   -e VERSION="$version" -e ARCH="$arch" snort-validation:local -ec '
   apt-get update
-  apt-get install -y --no-install-recommends debhelper binutils
+  apt-get install -y --no-install-recommends debhelper binutils file
   mkdir -p /tmp/snort-debhelper/debian
   cd /tmp/snort-debhelper
   printf "%s\n" "Source: snort3" "Section: net" "Priority: optional" "Maintainer: Snort packaging <noreply@users.noreply.github.com>" "Build-Depends: debhelper-compat (= 13)" "" "Package: snort3" "Architecture: any" "Description: Snort runtime" > debian/control
