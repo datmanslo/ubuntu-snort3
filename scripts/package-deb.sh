@@ -120,6 +120,10 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 90 (49461576742): all six jobs passed; both native logs confirm manual
+# pages resolved and identify LibML as the symbol-less debug payload.
+# Share debug documentation with runtime, skip DWARF-less extraction and
+# inspect archive sections. Native validation and copyright remain pending.
 # CI 89 (49453528756): both native jobs failed in build-ID sed expansion;
 # publication skipped. Use shell suffix removal and tr instead; recovery pending.
 # CI 49427358080: all six jobs passed; both native logs confirm duplicate
@@ -293,6 +297,9 @@ docker run --rm --entrypoint sh \
   find "$devlib/pkgconfig" -name "*.pc" -type f -exec sed -i -e "s@^prefix=/usr/local\$@prefix=/usr@" -e "s@^libdir=.*@libdir=/usr/lib/$triplet@" -e "s@/usr/local/lib@/usr/lib/$triplet@g" {} +
   test -s "$devlib/pkgconfig/snort.pc"
   test -s "$devlib/libapi_def.a"
+  # Diagnose the archive without removing potentially required API metadata.
+  ar t "$devlib/libapi_def.a"
+  objdump -h "$devlib/libapi_def.a"
   # Runtime LibML must follow its development metadata.
   mkdir -p "debian/snort3-split/usr/lib/$triplet"
   mv debian/snort3-split/usr/local/lib/libml.so "debian/snort3-split/usr/lib/$triplet/"
@@ -320,12 +327,15 @@ docker run --rm --entrypoint sh \
     mv "$src" "$dst"
   done
   # Install Debian changelog for each binary package.
-  for pkg in snort3 snort3-dev snort3-dbgsym; do
+  for pkg in snort3 snort3-dev; do
     stage="debian/$pkg"
     if test "$pkg" = snort3; then stage=debian/snort3-split; fi
     mkdir -p "$stage/usr/share/doc/$pkg"
     gzip -n -9 -c debian/changelog > "$stage/usr/share/doc/$pkg/changelog.Debian.gz"
   done
+  # Debug packages share documentation with their exact-version runtime.
+  mkdir -p debian/snort3-dbgsym/usr/share/doc
+  ln -s snort3 debian/snort3-dbgsym/usr/share/doc/snort3-dbgsym
   # Provide concise package-maintained manual pages where upstream did not
   # install documentation. Avoid executing helper programs to generate pages.
   mkdir -p debian/snort3-split/usr/share/man/man1
@@ -385,6 +395,14 @@ docker run --rm --entrypoint sh \
     detached="debian/snort3-dbgsym/usr/lib/debug/.build-id/$p/$q.debug"
     mkdir -p "$(dirname "$detached")"
     test ! -e "$detached"
+    readelf -SW "$binary" > /tmp/snort-debug-sections
+    if ! grep -Eq "[[:space:]]\\.debug_info[[:space:]]" /tmp/snort-debug-sections; then
+      # No DWARF to detach; retain build ID and strip as before.
+      strip --strip-unneeded "$binary"
+      test "$(readelf -n "$binary" | awk "/Build ID:/ {print \$3; exit}")" = "$id"
+      echo "Runtime ELF has no DWARF: $ARCH $binary $id"
+      continue
+    fi
     objcopy --only-keep-debug "$binary" "$detached"
     test -s "$detached"
     test "$(readelf -n "$detached" | awk "/Build ID:/ {print \$3; exit}")" = "$id"
