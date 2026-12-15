@@ -120,6 +120,9 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 91 (49495629019): both native jobs failed in informational objdump;
+# publication skipped. Keep ar inventory mandatory, make format diagnostics
+# nonfatal and identify member format. Native recovery and copyright pending.
 # CI 90 (49461576742): all six jobs passed; both native logs confirm manual
 # pages resolved and identify LibML as the symbol-less debug payload.
 # Share debug documentation with runtime, skip DWARF-less extraction and
@@ -299,7 +302,17 @@ docker run --rm --entrypoint sh \
   test -s "$devlib/libapi_def.a"
   # Diagnose the archive without removing potentially required API metadata.
   ar t "$devlib/libapi_def.a"
-  objdump -h "$devlib/libapi_def.a"
+  # Object formats such as LLVM bitcode are not understood by every objdump.
+  # Keep archive readability mandatory, but section diagnostics informational.
+  if ! objdump -h "$devlib/libapi_def.a"; then
+    printf '%s\n' 'Archive section inspection unavailable; inspecting member formats.'
+    while IFS= read -r member; do
+      printf 'Archive member: %s\n' "$member"
+      if command -v file >/dev/null 2>&1; then
+        ar p "$devlib/libapi_def.a" "$member" | file - || printf '%s\n' 'Member format inspection unavailable.'
+      fi
+    done < <(ar t "$devlib/libapi_def.a")
+  fi
   # Runtime LibML must follow its development metadata.
   mkdir -p "debian/snort3-split/usr/lib/$triplet"
   mv debian/snort3-split/usr/local/lib/libml.so "debian/snort3-split/usr/lib/$triplet/"
