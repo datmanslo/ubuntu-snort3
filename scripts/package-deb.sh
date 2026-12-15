@@ -120,6 +120,9 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 92 (49516548080): both native jobs failed parsing nested sh payload;
+# use POSIX redirection and double quotes inside outer single-quoted script.
+# Publication skipped; native recovery pending.
 # CI 91 (49495629019): both native jobs failed in informational objdump;
 # publication skipped. Keep ar inventory mandatory, make format diagnostics
 # nonfatal and identify member format. Native recovery and copyright pending.
@@ -305,13 +308,14 @@ docker run --rm --entrypoint sh \
   # Object formats such as LLVM bitcode are not understood by every objdump.
   # Keep archive readability mandatory, but section diagnostics informational.
   if ! objdump -h "$devlib/libapi_def.a"; then
-    printf '%s\n' 'Archive section inspection unavailable; inspecting member formats.'
+    printf "%s\n" "Archive section inspection unavailable; inspecting member formats."
+    ar t "$devlib/libapi_def.a" > /tmp/snort-archive-members
     while IFS= read -r member; do
-      printf 'Archive member: %s\n' "$member"
+      printf "Archive member: %s\n" "$member"
       if command -v file >/dev/null 2>&1; then
-        ar p "$devlib/libapi_def.a" "$member" | file - || printf '%s\n' 'Member format inspection unavailable.'
+        ar p "$devlib/libapi_def.a" "$member" | file - || printf "%s\n" "Member format inspection unavailable."
       fi
-    done < <(ar t "$devlib/libapi_def.a")
+    done < /tmp/snort-archive-members
   fi
   # Runtime LibML must follow its development metadata.
   mkdir -p "debian/snort3-split/usr/lib/$triplet"
