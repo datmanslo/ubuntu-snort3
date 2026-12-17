@@ -120,6 +120,10 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 101 (50135999555): both native Docker builds and runtime tests passed;
+# clean package verification failed because minimal-image doc exclusions
+# removed source notices. Include package docs and verify copyright on install.
+# Publication skipped; native recovery pending.
 # Source-derived Snort/LibML notices staged in both packages; native validation
 # and OpenAppID/static dependency licensing completeness remain pending.
 # CI 93 (49527317930): all six jobs passed; native logs show archive member
@@ -484,10 +488,15 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   apt-get install -y --no-install-recommends curl ca-certificates
   sh /fetch-daq.sh "$DAQ" "$LIBDAQ_CHECKSUM_SHA256"
   # Ubuntu minimal images exclude documentation via dpkg path-exclude.
-  # Include our build provenance explicitly before strict verification.
-  printf "%s\n" "path-include=/usr/share/doc/snort3/build-info.txt" > /etc/dpkg/dpkg.cfg.d/zz-snort-validation
+  # Include all package documentation before strict verification; minimal
+  # image exclusions otherwise remove source notices listed in md5sums.
+  printf "%s\n" "path-include=/usr/share/doc/snort3/*" "path-include=/usr/share/doc/snort3-dev/*" "path-include=/usr/share/doc/snort3-dbgsym" > /etc/dpkg/dpkg.cfg.d/zz-snort-validation
   apt-get install -y --no-install-recommends /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb /out/snort3_*.deb
   test -s /usr/share/doc/snort3/build-info.txt
+  test -s /usr/share/doc/snort3/copyright
+  for component in snort3 libml; do
+    test -s "/usr/share/doc/snort3/$component/source-revision"
+  done
   test "$(command -v snort)" = /usr/bin/snort
   test ! -e /usr/local/bin/snort
   # Preserve diagnostic output and distinguish verification errors from mismatches.
@@ -560,6 +569,8 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
   test ! -e /usr/lib/$triplet/pkgconfig/snort.pc
   snort --version
   apt-get install -y --no-install-recommends /out/split-candidates/snort3-dev.deb
+  test -s /usr/share/doc/snort3-dev/copyright
+  cmp /usr/share/doc/snort3/copyright /usr/share/doc/snort3-dev/copyright
   test -s /usr/lib/$triplet/pkgconfig/snort.pc
   test -d /usr/include/snort
   test -s "/usr/lib/$triplet/libapi_def.a"
