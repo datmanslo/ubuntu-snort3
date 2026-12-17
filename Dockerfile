@@ -156,6 +156,18 @@ RUN git clone https://github.com/snort3/snort3.git && \
     cd build && \
     make -j$(nproc --ignore=1) && CTEST_OUTPUT_ON_FAILURE=1 make -j$(nproc --ignore=1) check && ctest -N | grep -E 'Total Tests: [1-9][0-9]*' && make install
 
+# Preserve licensing notices from the exact source trees used for this build.
+RUN set -eu; \
+    mkdir -p /usr/local/share/snort-source-licenses; \
+    for component in snort3 libml; do \
+      case "$component" in snort3) src=/tmp/snort_src/snort3;; libml) src=/tmp/libml_src/libml;; esac; \
+      dest="/usr/local/share/snort-source-licenses/$component"; \
+      mkdir -p "$dest"; \
+      git -C "$src" rev-parse HEAD > "$dest/source-revision"; \
+      git -C "$src" ls-files -z | (cd "$src" && xargs -0 -r sh -c 'for p do case "${p##*/}" in LICENSE*|COPYING*|COPYRIGHT*|NOTICE*|License*|Copyright*) if test -f "$p"; then cp --parents "$p" "$0"; fi;; esac; done' "$dest"); \
+      test "$(find "$dest" -type f ! -name source-revision | wc -l)" -gt 0; \
+    done
+
 # ==============================================================================
 # Download and install OpenAppID
 # ==============================================================================
@@ -212,6 +224,7 @@ COPY --from=builder ${PREFIX_DIR}/etc ${PREFIX_DIR}/etc
 COPY --from=builder ${PREFIX_DIR}/include ${PREFIX_DIR}/include
 COPY --from=builder ${PREFIX_DIR}/lib ${PREFIX_DIR}/lib
 COPY --from=builder ${PREFIX_DIR}/bin ${PREFIX_DIR}/bin
+COPY --from=builder /usr/local/share/snort-source-licenses /usr/share/snort-source-licenses
 
 # Copy version information for reference
 COPY --from=builder /tmp/snort_version.txt ${PREFIX_DIR}/etc/snort/version.txt
