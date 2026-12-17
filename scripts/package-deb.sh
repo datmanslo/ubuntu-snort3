@@ -120,6 +120,8 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# Source-derived Snort/LibML notices staged in both packages; native validation
+# and OpenAppID/static dependency licensing completeness remain pending.
 # CI 93 (49527317930): all six jobs passed; native logs show archive member
 # format still unknown because file was absent. Install file explicitly and
 # report member format; copyright and strict Lintian acceptance remain open.
@@ -236,6 +238,20 @@ EOF
 printf 'activate-noawait ldconfig\n' > "$root/DEBIAN/triggers"
 chmod 755 "$root/usr/bin/appid_detector_builder.sh"
 mkdir -p "$root/usr/share/doc/snort3"
+# Preserve exact upstream notices; do not substitute a guessed license.
+docker cp "$cid:/usr/share/snort-source-licenses/." "$root/usr/share/doc/snort3/"
+for component in snort3 libml; do
+  test -s "$root/usr/share/doc/snort3/$component/source-revision"
+done
+{
+  printf '%s\n' 'Upstream sources: https://github.com/snort3/snort3 and https://github.com/snort3/libml' 'Source licensing notices follow; original paths and revisions are retained in this documentation directory.'
+  while IFS= read -r -d '' notice; do
+    printf '\n--- %s ---\n' "${notice#"$root/usr/share/doc/snort3/"}"
+    cat "$notice"
+  done < <(find "$root/usr/share/doc/snort3/snort3" "$root/usr/share/doc/snort3/libml" -type f -print0 | LC_ALL=C sort -z)
+} > "$root/usr/share/doc/snort3/copyright"
+test -s "$root/usr/share/doc/snort3/copyright"
+
 printf 'repository_commit=%s\nsnort_ref=%s\nlibdaq_release=%s\nlibml_commit=%s\narchitecture=%s\ndistro=ubuntu-26.04\nworkflow_run=%s\n' "$GITHUB_SHA" "$snort" "$daq" "$ml" "$arch" "$GITHUB_RUN_ID" > "$root/usr/share/doc/snort3/build-info.txt"
 cp "$root/usr/share/doc/snort3/build-info.txt" "packages/build-info-$arch.txt"
 # Preserve administrator-edited Lua configuration across upgrades and removal.
@@ -352,6 +368,11 @@ docker run --rm --entrypoint sh \
     if test "$pkg" = snort3; then stage=debian/snort3-split; fi
     mkdir -p "$stage/usr/share/doc/$pkg"
     gzip -n -9 -c debian/changelog > "$stage/usr/share/doc/$pkg/changelog.Debian.gz"
+    if test "$pkg" = snort3-dev; then
+      cp debian/snort3-split/usr/share/doc/snort3/copyright "$stage/usr/share/doc/$pkg/copyright"
+    fi
+    test -s "$stage/usr/share/doc/$pkg/copyright"
+
   done
   # Debug packages share documentation with their exact-version runtime.
   mkdir -p debian/snort3-dbgsym/usr/share/doc
