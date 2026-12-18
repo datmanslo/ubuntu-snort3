@@ -28,18 +28,20 @@ Use a version tag such as `3.13.3.0` to stay on one Snort version. Pin the image
 
 ## Install on Ubuntu 26.04
 
-Choose the [stable APT channel](https://github.com/datmanslo/ubuntu-snort3/releases/tag/apt-stable) for a native installation. The Snort packages depend on a specific [LibDAQ release](https://github.com/datmanslo/libdaq-builder/releases). The commands below install both in one transaction.
+Choose the [stable APT channel](https://github.com/datmanslo/ubuntu-snort3/releases/tag/apt-stable) for a native installation. APT installs the matching [LibDAQ](https://github.com/datmanslo/libdaq-builder) runtime and capture modules when you install Snort. If you already use this repository, skip to step 2.
 
 | Package | Use |
 | --- | --- |
 | `snort3` | Run Snort with configuration files in `/etc/snort/`. |
+| `libdaq3` and `libdaq3-modules` | Capture packets and read saved traffic. APT installs both automatically. |
+| `libdaq3-dev` | Build applications against LibDAQ. |
 | `snort3-dev` | Build extensions with the matching headers and libraries. |
 | `snort3-dbgsym` | Debug the matching Snort executable and modules. |
 
 <details>
 <summary><strong>1. Add the Signed APT Repository</strong></summary>
 
-Run the examples in Bash. You need `sudo`, `curl`, `gpg`, `jq` and [Cosign](https://github.com/sigstore/cosign). Confirm the public key fingerprint with the maintainer through an independent channel before trusting the key.
+Run the examples in Bash. You need `sudo`, `curl` and `gpg`. Confirm the public key fingerprint with the maintainer through an independent channel before trusting the key.
 
 ```bash
 (
@@ -55,54 +57,21 @@ Run the examples in Bash. You need `sudo`, `curl`, `gpg`, `jq` and [Cosign](http
   sudo install -Dm644 "$key" /etc/apt/keyrings/snort3.gpg
   echo "deb [signed-by=/etc/apt/keyrings/snort3.gpg,$fingerprint] $base/ $channel/" |
     sudo tee /etc/apt/sources.list.d/snort3.list
-  sudo apt-get update --error-on=any
 )
 ```
 
-For pre-release testing, set `channel=apt-testing` instead. The [APT workflow](.github/workflows/apt.yml) promotes the same signed index to stable after both architectures pass installation and configuration checks.
+For pre-release testing, set `channel=apt-testing` instead. The [APT workflow](.github/workflows/apt.yml) promotes the same package versions and checksums to stable after both architectures pass installation and configuration checks.
 
 </details>
 
-<details>
-<summary><strong>2. Install Snort and the Matching LibDAQ Packages</strong></summary>
-
-This example reads the release tag from the signed APT index. It verifies the release manifest with Cosign, then checks the LibDAQ downloads against the checksums recorded by that release.
+### 2. Install Snort
 
 ```bash
-(
-  set -euo pipefail
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
-  cd "$work"
-  repo=datmanslo/ubuntu-snort3
-  tag=$(apt-cache show snort3 | awk -F'[: /]+' '/^Filename: snort-/ && !seen++ {print $2}')
-  [[ "$tag" == snort-*-daq-* ]] || { echo "Check the Snort APT source" >&2; exit 1; }
-  for file in SHA256SUMS SHA256SUMS.sigstore.json versions.lock.json; do
-    curl -fsSL "https://github.com/$repo/releases/download/$tag/$file" -o "$file"
-  done
-  cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-    --certificate-identity "https://github.com/$repo/.github/workflows/build-and-publish.yml@refs/heads/main" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-  grep -F '  versions.lock.json' SHA256SUMS | sha256sum -c -
-  daq=$(jq -er .libdaq versions.lock.json)
-  digest=$(jq -er .libdaq_checksum_digest versions.lock.json)
-  [[ "$tag" == "snort-$(jq -er .snort versions.lock.json)-daq-$daq-"* ]]
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-  base=https://github.com/datmanslo/libdaq-builder/releases/download/$daq
-  curl -fsSL "$base/SHA256SUMS" -o daq.sha256
-  echo "${digest#sha256:}  daq.sha256" | sha256sum -c -
-  for pkg in libdaq3 libdaq3-modules; do
-    file="${pkg}_${daq#v}_$(dpkg --print-architecture).deb"
-    curl -fsSL "$base/$file" -o "$file"
-    grep -F "  $file" daq.sha256 | sha256sum -c -
-  done
-  sudo apt-get install ./*.deb snort3
-)
+sudo apt-get update --error-on=any
+sudo apt-get install snort3
 ```
 
-For development or debugging, add `snort3-dev` or `snort3-dbgsym` to the install command.
-
-</details>
+For development, install `snort3-dev` and `libdaq3-dev`. Add `snort3-dbgsym` if you need debug symbols.
 
 <details>
 <summary><strong>3. Check the Installation</strong></summary>
@@ -123,7 +92,7 @@ The last command checks the configuration without starting packet capture. Look 
 
 ### Upgrade or Roll Back
 
-Back up `/etc/snort/`, run `sudo apt-get update` and repeat steps 2 and 3. Include any installed development or debug packages in the same transaction. Validate your configuration before restarting capture.
+Back up `/etc/snort/` and repeat steps 2 and 3. APT resolves the matching LibDAQ revision. Include any installed development or debug packages in the same transaction. Validate your configuration before restarting capture.
 
 To roll back, select a retained [signed release](https://github.com/datmanslo/ubuntu-snort3/releases), verify its files and restore its matching LibDAQ packages. Use `sudo apt-get install --allow-downgrades` with the local package files for your architecture.
 
@@ -132,7 +101,7 @@ To roll back, select a retained [signed release](https://github.com/datmanslo/ub
 <details>
 <summary><strong>Check the Signature, Build Provenance and File Checksums</strong></summary>
 
-Download all assets from one signed Snort release into an empty directory. Run these commands there with Cosign and the [GitHub CLI](https://cli.github.com/).
+Download all assets from one signed Snort release into an empty directory. Run these commands there with [Cosign](https://github.com/sigstore/cosign) and the [GitHub CLI](https://cli.github.com/).
 
 ```bash
 (

@@ -69,8 +69,34 @@ jobs:
           done
           cd ..
           cp "$TAG/versions.lock.json" versions.lock.json
-          dpkg-scanpackages -m "$TAG" > Packages
-          test "$(grep -c '^Package: ' Packages)" = 6
+          # The signed Snort lock pins both the DAQ release and its checksum manifest.
+          daq=$(jq -er .libdaq versions.lock.json)
+          digest=$(jq -er .libdaq_checksum_digest versions.lock.json)
+          [[ "$daq" =~ ^v[0-9.]+-[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          base="https://github.com/datmanslo/libdaq-builder/releases/download/$daq"
+          curl -fsSL --retry 3 "$base/SHA256SUMS" -o daq.sha256
+          echo "${digest#sha256:}  daq.sha256" | sha256sum -c -
+          mkdir pool apt-testing apt-stable
+          for arch in amd64 arm64; do
+            for pkg in libdaq3 libdaq3-modules libdaq3-dev; do
+              file="${pkg}_${daq#v}_${arch}.deb"
+              curl -fsSL --retry 3 "$base/$file" -o "pool/$file"
+              grep -Fx "$(cd pool && sha256sum "$file")" daq.sha256
+              test "$(dpkg-deb -f "pool/$file" Package)" = "$pkg"
+              test "$(dpkg-deb -f "pool/$file" Architecture)" = "$arch"
+              test "$(dpkg-deb -f "pool/$file" Version)" = "1:${daq#v}"
+            done
+          done
+          dpkg-scanpackages -m "$TAG" > snort.index
+          dpkg-scanpackages -m pool > daq.index
+          test "$(grep -c '^Package: ' snort.index)" = 6
+          test "$(grep -c '^Package: ' daq.index)" = 6
+          # APT resolves filenames relative to the existing releases/download/ URL.
+          for channel in apt-testing apt-stable; do
+            cat snort.index > "$channel/Packages"
+            sed "s|^Filename: pool/|Filename: $channel/|" daq.index >> "$channel/Packages"
+          done
+          sed 's|^Filename: apt-testing/|Filename: apt-stable/|' apt-testing/Packages | cmp - apt-stable/Packages
           sudo apt-get update
           sudo apt-get install -y apt-utils
       - id: sign
@@ -93,18 +119,19 @@ jobs:
           gpg --export "$FPR" > snort3.gpg
           test -s snort3.gpg
           echo "fingerprint=$FPR" >> "$GITHUB_OUTPUT"
-          mkdir index
-          cp Packages index/
-          apt-ftparchive -o APT::FTPArchive::Release::Origin=Snort3 -o 'APT::FTPArchive::Release::Architectures=amd64 arm64' release index > Release
-          gpg --batch --pinentry-mode loopback --passphrase-fd 0 -u "$FPR" --clearsign -o InRelease Release <<< "$PASS"
-          gpgv --keyring "$PWD/snort3.gpg" InRelease
+          for channel in apt-testing apt-stable; do
+            apt-ftparchive -o APT::FTPArchive::Release::Origin=Snort3 -o 'APT::FTPArchive::Release::Architectures=amd64 arm64' release "$channel" > Release
+            gpg --batch --pinentry-mode loopback --passphrase-fd 0 -u "$FPR" --clearsign -o "$channel/InRelease" Release <<< "$PASS"
+            gpgv --keyring "$PWD/snort3.gpg" "$channel/InRelease"
+          done
       - if: steps.source.outputs.tag != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signed-index
           path: |
-            Packages
-            InRelease
+            apt-testing/
+            apt-stable/
+            pool/
             snort3.gpg
             versions.lock.json
       - if: steps.source.outputs.tag != ''
@@ -119,41 +146,51 @@ jobs:
   install:
     needs: testing
     if: needs.testing.outputs.tag != ''
-    strategy:
+    env:
+      CHANNEL: apt-testing
+    strategy: &native
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
+    steps: &install_steps
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: signed-index
-      - name: Install exact packages through the public testing index
+          path: signed
+      - name: Install through the public APT channel on clean Ubuntu
         env:
-          TAG: ${{ needs.testing.outputs.tag }}
           VERSION: ${{ needs.testing.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          digest=$(jq -er .libdaq_checksum_digest versions.lock.json)
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker run --rm -v "$PWD:/src:ro" -e VERSION -e GITHUB_REPOSITORY \
-            -e DAQ="$(jq -er .libdaq versions.lock.json)" \
-            -e DIGEST="${digest#sha256:}" \
+          daq=$(jq -er .libdaq signed/versions.lock.json)
+          docker run --rm -v "$PWD/signed/snort3.gpg:/etc/apt/keyrings/snort3.gpg:ro" \
+            -e VERSION -e CHANNEL -e GITHUB_REPOSITORY -e DAQ_VERSION="1:${daq#v}" \
             ubuntu:26.04 sh -ec '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y ca-certificates curl
-              sh /src/scripts/fetch-daq.sh "$DAQ" "$DIGEST"
-              echo "deb [signed-by=/src/snort3.gpg] https://github.com/$GITHUB_REPOSITORY/releases/download/ apt-testing/" > /etc/apt/sources.list.d/snort3.list
+              apt-get install -y --no-install-recommends ca-certificates
+              echo "deb [signed-by=/etc/apt/keyrings/snort3.gpg] https://github.com/$GITHUB_REPOSITORY/releases/download/ $CHANNEL/" > /etc/apt/sources.list.d/snort3.list
               apt-get update --error-on=any
-              apt-get install -y /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb "snort3=$VERSION" "snort3-dev=$VERSION" "snort3-dbgsym=$VERSION"
+              apt-get install -y snort3
+              check_version() {
+                test "$(dpkg-query -W -f="\${Version}" "$1")" = "$2"
+              }
+              check_version snort3 "$VERSION"
+              check_version libdaq3 "$DAQ_VERSION"
+              check_version libdaq3-modules "$DAQ_VERSION"
+              if dpkg-query -W libdaq3-dev >/dev/null 2>&1; then exit 1; fi
               snort --version
               case "$(dpkg --print-architecture)" in amd64) triplet=x86_64-linux-gnu;; arm64) triplet=aarch64-linux-gnu;; esac
+              snort --daq-dir "/usr/lib/$triplet/daq" --daq-list > /tmp/modules
+              for module in afpacket bpf dump fst nfq pcap savefile trace gwlb; do
+                grep -F "$module(" /tmp/modules
+              done
               snort -T --daq-dir "/usr/lib/$triplet/daq" -c /etc/snort/snort.lua
+              apt-get install -y snort3-dev snort3-dbgsym libdaq3-dev
+              check_version snort3-dev "$VERSION"
+              check_version snort3-dbgsym "$VERSION"
+              check_version libdaq3-dev "$DAQ_VERSION"
             '
   stable:
     needs: [testing, install]
@@ -170,3 +207,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-index.sh apt-stable
+  verify-stable:
+    needs: [testing, stable]
+    env:
+      CHANNEL: apt-stable
+    strategy: *native
+    runs-on: ${{ matrix.runner }}
+    steps: *install_steps
