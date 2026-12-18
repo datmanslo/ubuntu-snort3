@@ -32,8 +32,10 @@ jobs:
       changed: ${{ steps.refs.outputs.changed }}
       recovery: ${{ steps.refs.outputs.recovery }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - id: refs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +118,7 @@ jobs:
           echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
           echo "recovery=$recovery" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: resolved-versions
           path: versions.lock.json
@@ -133,9 +135,11 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
@@ -163,7 +167,23 @@ jobs:
           LIBDAQ_CHECKSUM_SHA256: ${{ needs.resolve.outputs.daq_checksum }}
           BASE_DIGEST: ${{ needs.resolve.outputs.base }}
         run: bash scripts/package-deb.sh ${{ matrix.arch }} "$SNORT" "$DAQ" "$ML"
-      - uses: actions/upload-artifact@v4
+      - uses: aquasecurity/setup-trivy@a0e5e8d8f5936915ac0292775f38a64d6fabe7a7
+        with:
+          version: v0.72.0
+      - name: Verify packaged ELF and scan the native runtime
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          dpkg-deb -x packages/snort3_*.deb "$RUNNER_TEMP/runtime"
+          bin="$RUNNER_TEMP/runtime/usr/bin/snort"
+          readelf -hW "$bin" | grep 'Type:.*DYN'
+          readelf -lW "$bin" | grep GNU_RELRO
+          readelf -lW "$bin" | grep -E 'GNU_STACK .* RW '
+          trivy image --image-src docker --format cyclonedx --output "packages/sbom-$ARCH.cdx.json" snort-validation:local
+          jq -e '.components | length > 0' "packages/sbom-$ARCH.cdx.json"
+          trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 snort-validation:local
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: deb-${{ matrix.arch }}
           path: packages/
@@ -171,7 +191,7 @@ jobs:
       - name: Export validated image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: docker save snort-validation:local | gzip -1 > image.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: image-${{ matrix.arch }}
@@ -181,15 +201,15 @@ jobs:
     if: needs.resolve.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: image-*
           path: images
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Publish tested images
         env:
           SNORT: ${{ needs.resolve.outputs.snort }}
@@ -212,17 +232,20 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: deb-*
           path: packages
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: resolved-versions
           path: packages
-      - name: Publish and verify Debian assets
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+      - name: Validate both package sets and sign the manifest
         env:
           GH_TOKEN: ${{ github.token }}
           SNORT: ${{ needs.resolve.outputs.snort }}
@@ -230,9 +253,6 @@ jobs:
         run: |
           set -euo pipefail
           cd packages
-          # Phase 3 checkpoint: CI 61 (48834233685) passed all six jobs;
-          # both native architectures and all six published package checksums passed.
-          # Strict Lintian and historical upgrade acceptance remain open.
           shopt -s nullglob
           all_debs=(*.deb)
           test "${#all_debs[@]}" = 6
@@ -249,7 +269,30 @@ jobs:
             grep -Fx "repository_commit=$GITHUB_SHA" "build-info-$arch.txt"
           done
           echo "Validated six-package publication matrix: $expected_version"
-          sha256sum *.deb build-info-*.txt versions.lock.json > SHA256SUMS
+          for arch in amd64 arm64; do test -s "sbom-$arch.cdx.json"; done
+          sha256sum *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json > SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      - id: provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-path: packages/SHA256SUMS
+      - name: Publish and verify signed Debian assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNORT: ${{ needs.resolve.outputs.snort }}
+          DAQ: ${{ needs.resolve.outputs.daq }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cd packages
+          cp "$BUNDLE" provenance.jsonl
+          verify() (
+            cd "$1"
+            cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+            gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
+            sha256sum --strict -c SHA256SUMS
+          )
+          verify .
           tag="snort-$SNORT-daq-$DAQ-$GITHUB_RUN_NUMBER"
           # CI 65 retry (150722567517): six packages passed; releases API returned 403.
           # CI 63 passed both native builds and publication; cleanup 3 passed.
@@ -262,20 +305,20 @@ jobs:
             exit 1
           elif [ "$existing" = true ]; then
             echo "Resuming existing draft $tag; replacing only draft assets"
-            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.deb build-info-*.txt versions.lock.json SHA256SUMS
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json SHA256SUMS SHA256SUMS.sigstore.json provenance.jsonl
           else
             echo "Creating draft release $tag with repository contents:write token"
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt versions.lock.json SHA256SUMS
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json SHA256SUMS SHA256SUMS.sigstore.json provenance.jsonl
           fi
           mkdir verified
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
           cmp SHA256SUMS verified/SHA256SUMS
-          (cd verified && sha256sum -c SHA256SUMS)
+          verify verified
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
           mkdir published
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir published
           cmp SHA256SUMS published/SHA256SUMS
-          (cd published && sha256sum -c SHA256SUMS)
+          verify published
 
   promote-docker:
     needs: [resolve, release-deb]
@@ -284,11 +327,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Promote verified release image
         env:
           GH_TOKEN: ${{ github.token }}

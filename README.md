@@ -156,8 +156,25 @@ For information/documentation regarding Snort3 see the [official Snort Website](
 
 ## LibDAQ integration
 
-CI resolves a regular LibDAQ release once and installs verified architecture-specific Debian packages. Local builds default to a pinned release. Runtime contains only the DAQ runtime and modules, with a compatibility symlink for /usr/local/lib/daq. CI runs native amd64 and arm64 builds and unit tests, then publishes the exact validated images as a combined manifest. Scheduled builds check for updated dependencies. Roll back by selecting a previous LIBDAQ_RELEASE or pulling an earlier combined image tag. Live inline testing, signed provenance and vulnerability gates remain follow-up work.
+CI resolves a regular LibDAQ release once and installs verified architecture-specific Debian packages. Local builds default to a pinned release. Runtime contains only the DAQ runtime and modules, with a compatibility symlink for /usr/local/lib/daq. CI runs native amd64 and arm64 builds and unit tests, then publishes the exact validated images as a combined manifest. Scheduled builds check for updated dependencies. Roll back by selecting a previous LIBDAQ_RELEASE or pulling an earlier combined image tag. Live inline testing remains follow-up work.
 
 ## Upstream tracking
 
 CI checks every six hours and skips scheduled builds when the resolved version manifest matches the latest release. The manifest records Snort tag and commit, LibDAQ release, LibML commit, Ubuntu manifest digest, repository commit and OpenAppID version. It is published with the Debian assets and covered by SHA256SUMS. Compatibility transformations are scoped to Snort 3.13.2.0; newer releases must pass the same mandatory tests without them. LibML HEAD remains the tracking policy pending selection of a stable release policy.
+
+## Release verification
+
+[Run 104](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50190694308) passed native split install, removal, purge, synthetic runtime upgrade and six package checksums on amd64 and arm64. The next build also upgrades all three split packages together using a synthetic earlier version. Historical migrations remain deferred.
+
+Trivy scans each tested runtime image and produces a CycloneDX inventory. Fixable HIGH and CRITICAL findings or scanner failures block publication. Review remaining findings when updating the base image. The six-hour resolver detects changes to the Ubuntu digest and upstream releases. The SBOM describes the runtime image and may omit source-built components.
+
+Download all assets for a signed release into an empty directory. Verify the manifest before installing any packages.
+
+```sh
+set -e
+repo=datmanslo/ubuntu-snort3
+workflow="$repo/.github/workflows/build-and-publish.yml"
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+gh attestation verify SHA256SUMS --repo "$repo" --bundle provenance.jsonl --signer-workflow "$workflow"
+sha256sum --strict -c SHA256SUMS
+```

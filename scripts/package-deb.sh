@@ -655,6 +655,29 @@ docker run --rm -v "$PWD/packages:/out:ro" -v "$PWD/scripts/fetch-daq.sh:/fetch-
     grep -F "/etc/snort/$rule " /tmp/snort-conffiles
   done
   echo "Native rule conffile registration validated: $ARCH"
+  # Upgrade the coordinated production set with its exact dependencies.
+  apt-get purge -y snort3-dev snort3
+  mkdir /tmp/prior
+  for deb in /out/split-candidates/*.deb; do
+    pkg=$(dpkg-deb -f "$deb" Package)
+    stage="/tmp/prior/$pkg"
+    dpkg-deb -R "$deb" "$stage"
+    sed -i -e "s/^Version: .*/Version: $older/" -e "s/^Depends: snort3 (= .*)$/Depends: snort3 (= $older)/" "$stage/DEBIAN/control"
+    dpkg-deb --root-owner-group -Zgzip -z1 -b "$stage" "$stage.deb"
+  done
+  apt-get install -y --no-install-recommends /tmp/prior/*.deb
+  for pkg in snort3 snort3-dev snort3-dbgsym; do
+    test "$(dpkg-query -W -f="\${Version}" "$pkg")" = "$older"
+  done
+  echo "-- split upgrade marker" >> "$conf"
+  apt-get install -y --no-install-recommends /out/split-candidates/*.deb
+  for pkg in snort3 snort3-dev snort3-dbgsym; do
+    test "$(dpkg-query -W -f="\${Version}" "$pkg")" = "$current"
+  done
+  grep -Fx -- "-- split upgrade marker" "$conf"
+  snort -T --daq-dir "/usr/lib/$triplet/daq" -c "$conf"
+  apt-get purge -y snort3-dbgsym snort3-dev snort3
+  test ! -e "$conf"
   echo "Native production split clean lifecycle passed: $ARCH"
   echo "Native split candidate install and purge passed: $ARCH"
 '
