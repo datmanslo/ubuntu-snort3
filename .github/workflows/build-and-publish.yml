@@ -35,6 +35,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - id: refs
         env:
@@ -99,6 +100,21 @@ jobs:
               [ -n "$previous" ] || continue
               rm -f /tmp/previous-lock.json
               gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern versions.lock.json --output /tmp/previous-lock.json
+              # Distribution-only changes can reuse a completed build. Compare
+              # every upstream input, the source tree and the build/publish jobs.
+              if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && ! cmp -s versions.lock.json /tmp/previous-lock.json &&
+                 cmp -s <(jq -S 'del(.repository_commit)' versions.lock.json) <(jq -S 'del(.repository_commit)' /tmp/previous-lock.json); then
+                prior=$(jq -r .repository_commit /tmp/previous-lock.json)
+                workflow=.github/workflows/build-and-publish.yml
+                if [[ "$prior" =~ ^[a-f0-9]{40}$ ]] && git merge-base --is-ancestor "$prior" HEAD &&
+                   git diff --quiet "$prior" HEAD -- . ":!$workflow" ':!.github/workflows/apt.yml' ':!.github/workflows/cleanup.yml' ':!scripts/publish-index.sh' ':!README.md' &&
+                   cmp -s <(git show "$prior:$workflow" | sed -n '/^  build:$/,$p') <(sed -n '/^  build:$/,$p' "$workflow") &&
+                   gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq '.assets[].name' | grep -Fx publication-complete.json; then
+                  echo "Reusing completed release $previous for unchanged build inputs"
+                  changed=false
+                  break
+                fi
+              fi
               if cmp -s versions.lock.json /tmp/previous-lock.json; then
                 # A successful promotion job writes a completion receipt only after verification.
                 receipt=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$previous" --jq '.assets[] | select(.name == "publication-complete.json") | .name')

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Delete superseded releases in the current Snort/DAQ series
+        description: Delete superseded releases in the current and legacy Snort series
         type: boolean
         default: false
 permissions:
@@ -40,13 +40,9 @@ jobs:
           echo "$latest" > keep.txt
           gh release download "$latest" --dir keep
           cd keep
-          if [[ -e SHA256SUMS.sigstore.json || -e provenance.jsonl ]]; then
-            workflow="$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
-            cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-            gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$workflow"
-          else
-            test "$latest" = snort-3.13.3.0-daq-v3.0.29.0-12-104
-          fi
+          workflow="$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+          gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$workflow"
           sha256sum --strict -c SHA256SUMS
           jq -e --arg tag "$latest" --arg fp "$(sha256sum versions.lock.json | cut -d' ' -f1)" '.release == $tag and .fingerprint == $fp and (.image_digest | test("^sha256:[0-9a-f]{64}$"))' publication-complete.json
           for arch in amd64 arm64; do
@@ -57,6 +53,25 @@ jobs:
               test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
               test "$(dpkg-deb -f "$file" Version)" = "$version"
             done
+          done
+      - name: Verify the last combined-package release of Snort 3.13.2.0
+        run: |
+          set -euo pipefail
+          cd audit
+          legacy=$(jq -er '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(startswith("snort-3.13.2.0-daq-"))] | max_by(split("-")[-1]|tonumber)' releases.json)
+          [[ "$legacy" =~ ^snort-3\.13\.2\.0-daq-v[0-9.]+-[0-9]+-([0-9]+)$ ]]
+          version="3.13.2.0-1+ubuntu26.04.${BASH_REMATCH[1]}"
+          echo "$legacy" > legacy.txt
+          gh release download "$legacy" --dir legacy
+          cd legacy
+          sha256sum --strict -c SHA256SUMS
+          jq -e --arg tag "$legacy" --arg fp "$(sha256sum versions.lock.json | cut -d' ' -f1)" '.release == $tag and .fingerprint == $fp and (.image_digest | test("^sha256:[0-9a-f]{64}$"))' publication-complete.json
+          for arch in amd64 arm64; do
+            file="snort3_${version}_${arch}.deb"
+            grep -Fx "$(sha256sum "$file")" SHA256SUMS
+            test "$(dpkg-deb -f "$file" Package)" = snort3
+            test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
+            test "$(dpkg-deb -f "$file" Version)" = "$version"
           done
       - name: Dry run
         run: |
@@ -73,32 +88,34 @@ jobs:
           releases = json.load(open("releases.json"))
           latest = open("keep.txt").read().strip()
           refs = open("references").read() + str([r["body"] for r in releases])
-          prefix = latest.split("-daq-")[0] + "-daq-"
-          pattern = re.compile(re.escape(prefix) + r"v[0-9.]+-\d+-(\d+)")
-          eligible = []
-          for r in releases:
-              tag = r["tag_name"]
-              assets = {a["name"] for a in r["assets"]}
-              print(tag, sorted(assets))
-              match = pattern.fullmatch(tag)
-              if not match or r["draft"] or r["prerelease"] or r.get("immutable"):
-                  print("Keep other version or protected release", tag)
-                  continue
-              if not {"publication-complete.json","SHA256SUMS","versions.lock.json"} <= assets:
-                  print("Keep incomplete or legacy release", tag)
-                  continue
-              eligible.append((int(match[1]), tag, assets))
-          eligible.sort(reverse=True)
-          assert eligible[0][1] == latest
+          keep = {latest, open("legacy.txt").read().strip()}
+          by_tag = {r["tag_name"]: {a["name"] for a in r["assets"]} for r in releases}
+          for tag, names in by_tag.items():
+              print(tag, sorted(names))
           with open("candidates.txt","w") as out:
-              for i, (run, tag, assets) in enumerate(eligible):
-                  if i < 2 or run >= eligible[0][0] or tag in refs or any(a in refs for a in assets if a.endswith(".deb")):
-                      print("Keep current, rollback or referenced",tag)
-                  elif all(a in eligible[0][2] or re.fullmatch(r"snort3(?:-dev|-dbgsym)?_[0-9.+-]+ubuntu26\.04\.\d+_(?:amd64|arm64)\.deb", a) for a in assets):
-                      print("Superseded",tag)
-                      print(tag,file=out)
-                  else:
-                      print("Keep unique assets",tag)
+              for target in sorted(keep):
+                  print("Keep verified release", target)
+                  prefix = target.split("-daq-")[0] + "-daq-"
+                  pattern = re.compile(re.escape(prefix) + r"v[0-9.]+-\d+-(\d+)")
+                  for r in releases:
+                      tag = r["tag_name"]
+                      match = pattern.fullmatch(tag)
+                      if not match or tag in keep or r["draft"] or r["prerelease"] or r.get("immutable"):
+                          continue
+                      run = match[1]
+                      if int(run) >= int(target.split("-")[-1]):
+                          raise SystemExit("Unexpected newer release " + tag)
+                      assets = by_tag[tag]
+                      if tag in refs or any(a in refs for a in assets if a.endswith(".deb")):
+                          print("Keep referenced",tag)
+                          continue
+                      # Each older package needs a corresponding verified replacement.
+                      replaced = {a.replace("ubuntu26.04."+run+"_", "ubuntu26.04."+target.split("-")[-1]+"_") for a in assets}
+                      if "SHA256SUMS" in assets and replaced <= by_tag[target]:
+                          print("Superseded", tag, "by", target)
+                          print(tag,file=out)
+                      else:
+                          print("Keep unique assets",tag)
           PY
       - name: Apply verified dry run and preserve Git tags
         if: env.APPLY == 'true'
@@ -108,6 +125,7 @@ jobs:
           keep=$(cat keep.txt)
           while IFS= read -r tag; do
             test "$tag" != "$keep"
+            test "$tag" != "$(cat legacy.txt)"
             test "${tag##*-}" -lt "${keep##*-}"
             test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$keep"
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > current.json
@@ -116,3 +134,4 @@ jobs:
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
             echo "Deleted and verified: $tag"
           done < candidates.txt
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '.[][] | .tag_name'

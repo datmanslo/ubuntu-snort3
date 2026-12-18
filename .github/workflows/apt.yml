@@ -1,5 +1,8 @@
 name: Signed APT channels
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apt.yml', 'scripts/publish-index.sh']
   workflow_run:
     workflows: ['Build and Publish Docker Image']
     types: [completed]
@@ -16,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   testing:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -34,7 +37,7 @@ jobs:
           set -euo pipefail
           tag=${REQUEST:-$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)}
           [[ "$tag" =~ ^snort-([0-9.]+)-daq-v[0-9.]+-[0-9]+-([0-9]+)$ ]]
-          if [[ -z "$REQUEST" && "${BASH_REMATCH[2]}" != "$RUN" ]]; then exit 0; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "${BASH_REMATCH[2]}" != "$RUN" ]]; then exit 0; fi
           echo "version=${BASH_REMATCH[1]}-1+ubuntu26.04.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$tag"
@@ -135,10 +138,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          digest=$(jq -er .libdaq_checksum_digest versions.lock.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker run --rm -v "$PWD:/src:ro" -e VERSION -e GITHUB_REPOSITORY \
             -e DAQ="$(jq -er .libdaq versions.lock.json)" \
-            -e DIGEST="$(jq -er .libdaq_checksum_digest versions.lock.json)" \
+            -e DIGEST="${digest#sha256:}" \
             ubuntu:26.04 sh -ec '
+              export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y ca-certificates curl
               sh /src/scripts/fetch-daq.sh "$DAQ" "$DIGEST"

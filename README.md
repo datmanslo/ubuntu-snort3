@@ -164,7 +164,7 @@ CI checks every six hours and skips scheduled builds when the resolved version m
 
 ## Release verification
 
-[Run 104](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50190694308) passed native split install, removal, purge, synthetic runtime upgrade and six package checksums on amd64 and arm64. [Run 105](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50198782293) passed coordinated synthetic split upgrades, conffile preservation, purge and ELF checks on both architectures. Trivy blocked publication on both runners due to Ubuntu and Pebble findings. Historical migrations remain deferred.
+[Run 106](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50199719013) passed both native split package lifecycles including coordinated synthetic upgrades, ELF and Trivy checks, signed manifest and provenance verification, and Docker promotion. The first [APT run](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50201349876) signed the testing index. Native validation needs the hexadecimal portion of the lock file's SHA-256 digest.
 
 Trivy scans each tested runtime image and produces a CycloneDX inventory. Fixable HIGH and CRITICAL findings or scanner failures block publication. Review remaining findings when updating the base image. The six-hour resolver detects changes to the Ubuntu digest and upstream releases. The SBOM describes the runtime image and may omit source-built components.
 
@@ -198,4 +198,4 @@ sudo apt-get install snort3
 snort --version
 ```
 
-Install snort3-dev or snort3-dbgsym alongside the same runtime version if needed. For upgrades, check the matching DAQ revision first and upgrade all installed Snort packages together. Back up /etc/snort and validate the configuration before restarting capture. For rollback, dispatch Signed APT channels with the retained signed release tag. The same native gates run again. Restore that release's DAQ and request its explicit package versions with apt-get install --allow-downgrades. Keep both channel targets and a previous working release. Cleanup leaves Git tags intact.
+Install snort3-dev or snort3-dbgsym alongside the same runtime version if needed. For upgrades, check the matching DAQ revision first and upgrade all installed Snort packages together. Back up /etc/snort and validate the configuration before restarting capture. For rollback, dispatch Signed APT channels with the retained signed release tag. The same native gates run again. Restore that release's DAQ and request its explicit package versions with apt-get install --allow-downgrades. Keep both channel targets and the latest verified build per upstream version. Only signed releases qualify for APT rollback. Cleanup leaves Git tags intact.
