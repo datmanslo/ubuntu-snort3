@@ -1,201 +1,164 @@
-# ubuntu-snort3
-Docker-based build of Snort 3 from [source](https://github.com/snort3)
+# Snort 3 for Ubuntu
 
-Modern, self-contained Dockerfile using multi-stage build to create:
-- Intermediate builder stage with compilation tools and dependencies
-- Minimal runtime image with only Snort 3 and necessary runtime libraries
+Run [Snort 3](https://www.snort.org/snort3) in Docker or install it on Ubuntu 26.04. This repository builds the intrusion detection engine from [upstream source](https://github.com/snort3/snort3) for **amd64** and **arm64**.
 
-## Usage
+[Docker Hub](https://hub.docker.com/r/datmanslo/ubuntu-snort3) · [Releases](https://github.com/datmanslo/ubuntu-snort3/releases/latest) · [Snort Manual](https://docs.snort.org/)
 
-### Build
+## Run with Docker
 
-**Requirements:** Docker with BuildKit support (Docker 18.09+)
-
-**Basic build (latest versions):**
-```bash
-docker build -t ubuntu-snort3:latest .
-```
-
-**Build with specific versions:**
-```bash
-docker build \
-  --build-arg SNORT_VERSION=3.1.75.0 \
-  --build-arg ODP_VERSION=33380 \
-  -t ubuntu-snort3:3.1.75.0 .
-```
-
-**Build arguments:**
-- `SNORT_VERSION` - Snort3 version/tag (default: `latest`)
-  - When set to `latest`, the build automatically resolves to the most recent release tag
-  - The actual version is stored in `/usr/local/etc/snort/version.txt`
-- `LIBDAQ_RELEASE` - versioned libdaq-builder release (default: `v3.0.29.0-10`)
-- `LIBML_VERSION` - libml version/tag (default: `main`)
-- `ODP_VERSION` - OpenAppID version number (default: `33380`)
-- `BUILDER_BASE` / `BUILDER_TAG` - Builder base image (default: `ubuntu:26.04`)
-- `RUNTIME_BASE` / `RUNTIME_TAG` - Runtime base image (default: `ubuntu:26.04`)
-
-**Access the builder stage (for debugging):**
-```bash
-docker build --target builder -t ubuntu-snort3-build:latest .
-```
-
-### Run Snort
-
-**Check version:**
-```bash
-docker run --rm ubuntu-snort3:latest --version
-```
-
-**Check build version (when using SNORT_VERSION=latest):**
-```bash
-docker run --rm --entrypoint cat ubuntu-snort3:latest /usr/local/etc/snort/version.txt
-```
-
-**Example output:**
+The image includes LibDAQ, Snort’s packet capture library. Check the Snort version and list the available capture modules.
 
 ```bash
-   ,,_     -*> Snort++ <*-
-  o"  )~   Version 3.1.39.0
-   ''''    By Martin Roesch & The Snort Team
-           http://snort.org/contact#team
-           Copyright (C) 2014-2022 Cisco and/or its affiliates. All rights reserved.
-           Copyright (C) 1998-2013 Sourcefire, Inc., et al.
-           Using DAQ version 3.0.9
-           Using LuaJIT version 2.1.0-beta3
-           Using OpenSSL 3.0.2 15 Mar 2022
-           Using libpcap version 1.10.1 (with TPACKET_V3)
-           Using PCRE version 8.39 2016-06-14
-           Using ZLIB version 1.2.11
-           Using Hyperscan version 5.4.0 2021-01-26
-           Using LZMA version 5.2.5
+docker run --rm datmanslo/ubuntu-snort3:latest --version
+docker run --rm datmanslo/ubuntu-snort3:latest --daq-dir /usr/local/lib/daq --daq-list
 ```
 
-**Check available DAQ modules:**
-```bash
-docker run --rm ubuntu-snort3:latest --daq-dir /usr/local/lib/daq --daq-list
-```
-
-**Example output:**
+To read a saved capture, put `traffic.pcap` in the current directory. This example mounts the file read-only and runs Snort without access to a live network.
 
 ```bash
-Available DAQ modules:
-afpacket(v7): live inline multi unpriv
- Variables:
-  buffer_size_mb <arg> - Packet buffer space to allocate in megabytes
-  debug - Enable debugging output to stdout
-  fanout_type <arg> - Fanout loadbalancing method
-  fanout_flag <arg> - Fanout loadbalancing option
-  use_tx_ring - Use memory-mapped TX ring
-bpf(v1): inline unpriv wrapper
-dump(v5): inline unpriv wrapper
- Variables:
-  file <arg> - PCAP filename to output transmitted packets to (default: inline-out.pcap)
-  output <arg> - Set to none to prevent output from being written to file (deprecated)
-  dump-rx [arg] - Also dump received packets to their own PCAP file (default: inline-in.pcap)
-fst(v1): unpriv wrapper
- Variables:
-  no_binding_verdicts - Disables enforcement of binding verdicts
-  enable_meta_ack - Enables support for filtering bare TCP acks
-  ignore_checksums - Ignore bad checksums while decoding
-gwlb(v1): inline unpriv wrapper
-nfq(v8): live inline multi
- Variables:
-  debug - Enable debugging output to stdout
-  fail_open - Allow the kernel to bypass the netfilter queue when it is full
-  queue_maxlen <arg> - Maximum queue length (default: 1024)
-pcap(v4): readback live multi unpriv
- Variables:
-  buffer_size <arg> - Packet buffer space to allocate in bytes
-  no_promiscuous - Disables opening the interface in promiscuous mode
-  no_immediate - Disables immediate mode for traffic capture (may cause unbounded blocking)
-  readback_timeout - Return timeout receive status in file readback mode
-savefile(v1): readback multi unpriv
-trace(v1): inline unpriv wrapper
- Variables:
-  file <arg> - Filename to write text traces to (default: inline-out.txt)
+docker run --rm --network none \
+  --mount "type=bind,src=$PWD/traffic.pcap,dst=/traffic.pcap,readonly" \
+  datmanslo/ubuntu-snort3:latest \
+  --daq-dir /usr/local/lib/daq -r /traffic.pcap
 ```
 
-## CI/CD
+Snort prints packet statistics when it finishes. To generate alerts, load a configuration and [detection rules](https://docs.snort.org/).
 
-This repository includes a GitHub Actions workflow that automatically builds and publishes Docker images to Docker Hub.
+Use a version tag such as `3.13.3.0` to stay on one Snort version. Pin the image by digest if you need the same build on every host.
 
-### Automatic Builds
+## Install on Ubuntu 26.04
 
-The workflow triggers on:
-- **Push to `main` branch** - Automatically builds and publishes when Dockerfile changes
-- **Manual dispatch** - Allows building specific versions on-demand
+Choose the [stable APT channel](https://github.com/datmanslo/ubuntu-snort3/releases/tag/apt-stable) for a native installation. The Snort packages depend on a specific [LibDAQ release](https://github.com/datmanslo/libdaq-builder/releases). The commands below install both in one transaction.
 
-### Published Images
+| Package | Use |
+| --- | --- |
+| `snort3` | Run Snort with configuration files in `/etc/snort/`. |
+| `snort3-dev` | Build extensions with the matching headers and libraries. |
+| `snort3-dbgsym` | Debug the matching Snort executable and modules. |
 
-Images are published to: **`datmanslo/ubuntu-snort3`**
+<details>
+<summary><strong>1. Add the Signed APT Repository</strong></summary>
 
-Tags:
-- `datmanslo/ubuntu-snort3:latest` - Latest Snort3 release
-- `datmanslo/ubuntu-snort3:<version>` - Specific Snort version (e.g., `3.9.6.0`)
-
-### Setup Requirements
-
-To enable automated publishing, configure these GitHub repository secrets:
-- `DOCKERHUB_USERNAME` - Your Docker Hub username
-- `DOCKERHUB_TOKEN` - Docker Hub access token ([create one here](https://hub.docker.com/settings/security))
-
-### Manual Workflow Dispatch
-
-You can manually trigger a build with custom parameters:
-
-1. Go to **Actions** tab in GitHub
-2. Select **Build and Publish Docker Image** workflow
-3. Click **Run workflow**
-4. Optionally specify:
-   - `snort_version` - Snort version to build (default: `latest`)
-   - `odp_version` - OpenAppID version (default: `33380`)
-
-## Snort3 Usage and Documentation
-
-For information/documentation regarding Snort3 see the [official Snort Website](https://snort.org/snort3)
-
-## LibDAQ integration
-
-CI resolves a regular LibDAQ release once and installs verified architecture-specific Debian packages. Local builds default to a pinned release. Runtime contains only the DAQ runtime and modules, with a compatibility symlink for /usr/local/lib/daq. CI runs native amd64 and arm64 builds and unit tests, then publishes the exact validated images as a combined manifest. Scheduled builds check for updated dependencies. Roll back by selecting a previous LIBDAQ_RELEASE or pulling an earlier combined image tag. Live inline testing remains follow-up work.
-
-## Upstream tracking
-
-CI checks every six hours and skips scheduled builds when the resolved version manifest matches the latest release. The manifest records Snort tag and commit, LibDAQ release, LibML commit, Ubuntu manifest digest, repository commit and OpenAppID version. It is published with the Debian assets and covered by SHA256SUMS. Compatibility transformations are scoped to Snort 3.13.2.0; newer releases must pass the same mandatory tests without them. LibML HEAD remains the tracking policy pending selection of a stable release policy.
-
-## Release verification
-
-[Run 106](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50199719013) passed both native split package lifecycles including coordinated synthetic upgrades, ELF and Trivy checks, signed manifest and provenance verification, and Docker promotion. The first [APT run](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50201349876) signed the testing index. Native validation needs the hexadecimal portion of the lock file's SHA-256 digest.
-
-Trivy scans each tested runtime image and produces a CycloneDX inventory. Fixable HIGH and CRITICAL findings or scanner failures block publication. Review remaining findings when updating the base image. The six-hour resolver detects changes to the Ubuntu digest and upstream releases. The SBOM describes the runtime image and may omit source-built components.
-
-Download all assets for a signed release into an empty directory. Verify the manifest before installing any packages.
-
-```sh
-set -e
-repo=datmanslo/ubuntu-snort3
-workflow="$repo/.github/workflows/build-and-publish.yml"
-cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-gh attestation verify SHA256SUMS --repo "$repo" --bundle provenance.jsonl --signer-workflow "$workflow"
-sha256sum --strict -c SHA256SUMS
-```
-
-## Signed APT channels for Ubuntu 26.04
-
-The Signed APT channels workflow publishes a flat index containing amd64 and arm64 packages. Each Filename points directly to a versioned release. Testing advances first. Both native runners must install that version from testing and validate Snort before stable receives identical signed metadata. The first publication requires a dedicated ASCII-armored OpenPGP signing key in the Actions secret APT_SIGNING_KEY, its optional APT_SIGNING_PASSPHRASE and the uppercase full primary fingerprint in the variable APT_SIGNING_FINGERPRINT. Distribute the fingerprint independently.
-
-After a successful stable publication, set EXPECTED_FINGERPRINT to that trusted value. Use apt-testing in place of apt-stable to opt in to testing. Install the matching libdaq3 and libdaq3-modules from [LibDAQ releases](https://github.com/datmanslo/libdaq-builder/releases) first. Use the tag and checksum manifest digest in the verified versions.lock.json. Verify the digest of the LibDAQ SHA256SUMS before checking the two native packages against it.
+Run the examples in Bash. You need `sudo`, `curl`, `gpg`, `jq` and [Cosign](https://github.com/sigstore/cosign). Confirm the public key fingerprint with the maintainer through an independent channel before trusting the key.
 
 ```bash
-set -euo pipefail
-base=https://github.com/datmanslo/ubuntu-snort3/releases/download
-channel=apt-stable
-curl -fsSL "$base/$channel/snort3.gpg" -o snort3.gpg
-test "$(gpg --show-keys --with-colons snort3.gpg | awk -F: '$1=="fpr" {print $10; exit}')" = "${EXPECTED_FINGERPRINT:?}"
-sudo install -Dm644 snort3.gpg /etc/apt/keyrings/snort3.gpg
-echo "deb [signed-by=/etc/apt/keyrings/snort3.gpg,$EXPECTED_FINGERPRINT] $base/ $channel/" | sudo tee /etc/apt/sources.list.d/snort3.list
-sudo apt-get update --error-on=any
-sudo apt-get install snort3
+(
+  set -euo pipefail
+  base=https://github.com/datmanslo/ubuntu-snort3/releases/download
+  channel=apt-stable
+  fingerprint=746D30048C59AAF6B72373175890DB5B260A37F8
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL "$base/$channel/snort3.gpg" -o "$key"
+  actual=$(gpg --show-keys --with-colons "$key" | awk -F: '$1=="fpr" && !seen++ {print $10}')
+  [[ "$actual" == "$fingerprint" ]] || { echo "Unexpected signing key" >&2; exit 1; }
+  sudo install -Dm644 "$key" /etc/apt/keyrings/snort3.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/snort3.gpg,$fingerprint] $base/ $channel/" |
+    sudo tee /etc/apt/sources.list.d/snort3.list
+  sudo apt-get update --error-on=any
+)
+```
+
+For pre-release testing, set `channel=apt-testing` instead. The [APT workflow](.github/workflows/apt.yml) promotes the same signed index to stable after both architectures pass installation and configuration checks.
+
+</details>
+
+<details>
+<summary><strong>2. Install Snort and the Matching LibDAQ Packages</strong></summary>
+
+This example reads the release tag from the signed APT index. It verifies the release manifest with Cosign, then checks the LibDAQ downloads against the checksums recorded by that release.
+
+```bash
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  repo=datmanslo/ubuntu-snort3
+  tag=$(apt-cache show snort3 | awk -F'[: /]+' '/^Filename: snort-/ && !seen++ {print $2}')
+  [[ "$tag" == snort-*-daq-* ]] || { echo "Check the Snort APT source" >&2; exit 1; }
+  for file in SHA256SUMS SHA256SUMS.sigstore.json versions.lock.json; do
+    curl -fsSL "https://github.com/$repo/releases/download/$tag/$file" -o "$file"
+  done
+  cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity "https://github.com/$repo/.github/workflows/build-and-publish.yml@refs/heads/main" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+  grep -F '  versions.lock.json' SHA256SUMS | sha256sum -c -
+  daq=$(jq -er .libdaq versions.lock.json)
+  digest=$(jq -er .libdaq_checksum_digest versions.lock.json)
+  [[ "$tag" == "snort-$(jq -er .snort versions.lock.json)-daq-$daq-"* ]]
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+  base=https://github.com/datmanslo/libdaq-builder/releases/download/$daq
+  curl -fsSL "$base/SHA256SUMS" -o daq.sha256
+  echo "${digest#sha256:}  daq.sha256" | sha256sum -c -
+  for pkg in libdaq3 libdaq3-modules; do
+    file="${pkg}_${daq#v}_$(dpkg --print-architecture).deb"
+    curl -fsSL "$base/$file" -o "$file"
+    grep -F "  $file" daq.sha256 | sha256sum -c -
+  done
+  sudo apt-get install ./*.deb snort3
+)
+```
+
+For development or debugging, add `snort3-dev` or `snort3-dbgsym` to the install command.
+
+</details>
+
+<details>
+<summary><strong>3. Check the Installation</strong></summary>
+
+```bash
 snort --version
+case "$(dpkg --print-architecture)" in
+  amd64) triplet=x86_64-linux-gnu ;;
+  arm64) triplet=aarch64-linux-gnu ;;
+esac
+snort --daq-dir "/usr/lib/$triplet/daq" --daq-list
+snort -T --daq-dir "/usr/lib/$triplet/daq" -c /etc/snort/snort.lua
 ```
 
-Install snort3-dev or snort3-dbgsym alongside the same runtime version if needed. For upgrades, check the matching DAQ revision first and upgrade all installed Snort packages together. Back up /etc/snort and validate the configuration before restarting capture. For rollback, dispatch Signed APT channels with the retained signed release tag. The same native gates run again. Restore that release's DAQ and request its explicit package versions with apt-get install --allow-downgrades. Keep both channel targets and the latest verified build per upstream version. Only signed releases qualify for APT rollback. Cleanup leaves Git tags intact.
+The last command checks the configuration without starting packet capture. Look for `Snort successfully validated the configuration`.
+
+</details>
+
+### Upgrade or Roll Back
+
+Back up `/etc/snort/`, run `sudo apt-get update` and repeat steps 2 and 3. Include any installed development or debug packages in the same transaction. Validate your configuration before restarting capture.
+
+To roll back, select a retained [signed release](https://github.com/datmanslo/ubuntu-snort3/releases), verify its files and restore its matching LibDAQ packages. Use `sudo apt-get install --allow-downgrades` with the local package files for your architecture.
+
+## Verify a Release
+
+<details>
+<summary><strong>Check the Signature, Build Provenance and File Checksums</strong></summary>
+
+Download all assets from one signed Snort release into an empty directory. Run these commands there with Cosign and the [GitHub CLI](https://cli.github.com/).
+
+```bash
+(
+  set -euo pipefail
+  repo=datmanslo/ubuntu-snort3
+  workflow="$repo/.github/workflows/build-and-publish.yml"
+  cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity "https://github.com/$workflow@refs/heads/main" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+  gh attestation verify SHA256SUMS --repo "$repo" \
+    --bundle provenance.jsonl --signer-workflow "$workflow"
+  sha256sum --strict -c SHA256SUMS
+)
+```
+
+The [build workflow](.github/workflows/build-and-publish.yml) records source revisions in `versions.lock.json`. Each `sbom-*.cdx.json` file lists the components Trivy detected in one runtime image. The inventory can omit software built from source. Scanner failures and fixable HIGH or CRITICAL findings block publication.
+
+</details>
+
+## Build from Source
+
+From a checkout of this repository, use Docker with BuildKit to build and run a local image.
+
+```bash
+docker build -t ubuntu-snort3:local .
+docker run --rm ubuntu-snort3:local --version
+```
+
+Pass `--build-arg SNORT_VERSION=3.13.3.0` to select a Snort tag. See the [Dockerfile](Dockerfile) for the LibDAQ, LibML, OpenAppID and Ubuntu defaults.
