@@ -120,6 +120,9 @@ depends=$(
 )
 test -n "$depends"
 # Acceptance checkpoint:
+# CI 102 (50147860619): native amd64/arm64 and publication passed.
+# CI 103 (50168303193): unchanged inputs correctly skipped publication.
+# Add mandatory disjoint payload gate; native acceptance pending.
 # CI 101 (50135999555): both native Docker builds and runtime tests passed;
 # clean package verification failed because minimal-image doc exclusions
 # removed source notices. Include package docs and verify copyright on install.
@@ -470,6 +473,18 @@ docker run --rm --entrypoint sh \
   dpkg-deb --root-owner-group -b debian/snort3-split /tmp/snort3-split.deb
   test -d /out/split-candidates
   cp /tmp/snort3-split.deb /tmp/snort3-dev.deb /out/split-candidates/
+  # Verify final split payload ownership before any native install or publication.
+  # Directories may be shared; files and symlinks must have a single owner.
+  for pkg in snort3-split snort3-dev snort3-dbgsym; do
+    (cd "debian/$pkg" && find usr -type f -o -type l && if test -d etc; then find etc -type f -o -type l; fi) | LC_ALL=C sort > "/tmp/$pkg.payload"
+    test -s "/tmp/$pkg.payload"
+  done
+  cat /tmp/snort3-split.payload /tmp/snort3-dev.payload /tmp/snort3-dbgsym.payload | LC_ALL=C sort | uniq -d > /tmp/snort-overlap
+  if test -s /tmp/snort-overlap; then
+    cat /tmp/snort-overlap >&2
+    exit 1
+  fi
+  echo "Disjoint production payload ownership verified: $ARCH"
   # Collect the native target Lintian baseline before enforcing a tag policy.
   # Tool execution failures are fatal; existing policy findings are reported
   # without treating this baseline as final Debian policy acceptance.
