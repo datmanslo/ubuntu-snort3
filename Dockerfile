@@ -180,7 +180,7 @@ RUN wget "https://snort.org/downloads/openappid/${ODP_VERSION}" -O odp.tgz && \
 # ==============================================================================
 # Runtime Stage - Minimal image with only runtime dependencies
 # ==============================================================================
-FROM ${RUNTIME_BASE}:${RUNTIME_TAG}${BASE_DIGEST}
+FROM ${RUNTIME_BASE}:${RUNTIME_TAG}${BASE_DIGEST} AS runtime
 ARG SNORT_VERSION
 ARG LIBDAQ_RELEASE
 
@@ -199,6 +199,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LUA_PATH=/usr/local/include/snort/lua/\?.lua\;\; \
     LD_LIBRARY_PATH=/usr/local/lib:/usr/local/lib64 \
     PREFIX_DIR=/usr/local
+
+# Refresh Ubuntu security fixes in the final image. Snort is the entrypoint
+# and does not use the optional Pebble service manager from the base.
+RUN apt-get update && \
+    apt-get -y --no-install-recommends upgrade && \
+    if dpkg-query -W -f='${db:Status-Status}' pebble 2>/dev/null | grep -qx installed; then \
+        apt-get purge -y pebble; \
+    elif ! dpkg-query -S /usr/bin/pebble >/dev/null 2>&1; then \
+        rm -f /usr/bin/pebble; \
+    fi && rm -rf /var/lib/apt/lists/*
 
 # Install runtime dependencies only
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \

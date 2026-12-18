@@ -1,0 +1,166 @@
+name: Signed APT channels
+on:
+  workflow_run:
+    workflows: ['Build and Publish Docker Image']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Signed release tag for promotion or rollback
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: apt-publication
+  cancel-in-progress: false
+jobs:
+  testing:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      version: ${{ steps.source.outputs.version }}
+      fingerprint: ${{ steps.sign.outputs.fingerprint }}
+    steps:
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ inputs.release }}
+          RUN: ${{ github.event.workflow_run.run_number }}
+        run: |
+          set -euo pipefail
+          tag=${REQUEST:-$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)}
+          [[ "$tag" =~ ^snort-([0-9.]+)-daq-v[0-9.]+-[0-9]+-([0-9]+)$ ]]
+          if [[ -z "$REQUEST" && "${BASH_REMATCH[2]}" != "$RUN" ]]; then exit 0; fi
+          echo "version=${BASH_REMATCH[1]}-1+ubuntu26.04.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$tag"
+      - if: steps.source.outputs.tag != ''
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+      - if: steps.source.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$TAG"
+          workflow="$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+          gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$workflow"
+          sha256sum --strict -c SHA256SUMS
+          grep -Fx "$(sha256sum versions.lock.json)" SHA256SUMS
+          jq -e --arg t "$TAG" --arg fp "$(sha256sum versions.lock.json | cut -d' ' -f1)" '.release == $t and .fingerprint == $fp' publication-complete.json
+          test "$(jq -r '"snort-"+.snort+"-daq-"+.libdaq' versions.lock.json)" = "${TAG%-*}"
+          for arch in amd64 arm64; do
+            for pkg in snort3 snort3-dev snort3-dbgsym; do
+              file="${pkg}_${VERSION}_${arch}.deb"
+              grep -Fx "$(sha256sum "$file")" SHA256SUMS
+              test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
+              test "$(dpkg-deb -f "$file" Package)" = "$pkg"
+              test "$(dpkg-deb -f "$file" Version)" = "$VERSION"
+            done
+          done
+          cd ..
+          cp "$TAG/versions.lock.json" versions.lock.json
+          dpkg-scanpackages -m "$TAG" > Packages
+          test "$(grep -c '^Package: ' Packages)" = 6
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+      - id: sign
+        if: steps.source.outputs.tag != ''
+        env:
+          KEY: ${{ secrets.APT_SIGNING_KEY }}
+          PASS: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          FPR: ${{ vars.APT_SIGNING_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEY" || ! "$FPR" =~ ^[A-F0-9]{40}$ ]]; then
+            echo "::error::Configure APT_SIGNING_KEY and APT_SIGNING_FINGERPRINT before publishing"
+            exit 1
+          fi
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "$KEY" | gpg --batch --import
+          unset KEY
+          gpg --export "$FPR" > snort3.gpg
+          test -s snort3.gpg
+          echo "fingerprint=$FPR" >> "$GITHUB_OUTPUT"
+          mkdir index
+          cp Packages index/
+          apt-ftparchive -o APT::FTPArchive::Release::Origin=Snort3 -o 'APT::FTPArchive::Release::Architectures=amd64 arm64' release index > Release
+          gpg --batch --pinentry-mode loopback --passphrase-fd 0 -u "$FPR" --clearsign -o InRelease Release <<< "$PASS"
+          gpgv --keyring "$PWD/snort3.gpg" InRelease
+      - if: steps.source.outputs.tag != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-index
+          path: |
+            Packages
+            InRelease
+            snort3.gpg
+            versions.lock.json
+      - if: steps.source.outputs.tag != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: source
+          persist-credentials: false
+      - if: steps.source.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash source/scripts/publish-index.sh apt-testing
+  install:
+    needs: testing
+    if: needs.testing.outputs.tag != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-index
+      - name: Install exact packages through the public testing index
+        env:
+          TAG: ${{ needs.testing.outputs.tag }}
+          VERSION: ${{ needs.testing.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src:ro" -e VERSION -e GITHUB_REPOSITORY \
+            -e DAQ="$(jq -er .libdaq versions.lock.json)" \
+            -e DIGEST="$(jq -er .libdaq_checksum_digest versions.lock.json)" \
+            ubuntu:26.04 sh -ec '
+              apt-get update
+              apt-get install -y ca-certificates curl
+              sh /src/scripts/fetch-daq.sh "$DAQ" "$DIGEST"
+              echo "deb [signed-by=/src/snort3.gpg] https://github.com/$GITHUB_REPOSITORY/releases/download/ apt-testing/" > /etc/apt/sources.list.d/snort3.list
+              apt-get update --error-on=any
+              apt-get install -y /packages/libdaq3_*.deb /packages/libdaq3-modules_*.deb "snort3=$VERSION" "snort3-dev=$VERSION" "snort3-dbgsym=$VERSION"
+              snort --version
+              case "$(dpkg --print-architecture)" in amd64) triplet=x86_64-linux-gnu;; arm64) triplet=aarch64-linux-gnu;; esac
+              snort -T --daq-dir "/usr/lib/$triplet/daq" -c /etc/snort/snort.lua
+            '
+  stable:
+    needs: [testing, install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-index
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-index.sh apt-stable

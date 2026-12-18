@@ -144,6 +144,7 @@ jobs:
           context: .
           platforms: linux/${{ matrix.arch }}
           load: true
+          no-cache-filters: runtime
           tags: snort-validation:local
           build-args: |
             SNORT_VERSION=${{ needs.resolve.outputs.snort }}
@@ -308,7 +309,7 @@ jobs:
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json SHA256SUMS SHA256SUMS.sigstore.json provenance.jsonl
           else
             echo "Creating draft release $tag with repository contents:write token"
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Native Ubuntu 26.04 packages; install matching LibDAQ release $DAQ first." --draft *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json SHA256SUMS SHA256SUMS.sigstore.json provenance.jsonl
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes "Snort $SNORT for Ubuntu 26.04 amd64 and arm64. Install LibDAQ $DAQ first. Includes runtime, development and debug packages, CycloneDX inventories and a signed SHA256SUMS manifest. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md for verification and upgrades." --draft *.deb build-info-*.txt sbom-*.cdx.json versions.lock.json SHA256SUMS SHA256SUMS.sigstore.json provenance.jsonl
           fi
           mkdir verified
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
@@ -332,6 +333,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
       - name: Promote verified release image
         env:
           GH_TOKEN: ${{ github.token }}
@@ -350,7 +352,13 @@ jobs:
           fi
           mkdir -p verified-release
           gh release download "$release" --repo "$GITHUB_REPOSITORY" --dir verified-release
-          (cd verified-release && sha256sum -c SHA256SUMS)
+          (
+            cd verified-release
+            workflow="$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
+            cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+            gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$workflow"
+            sha256sum --strict -c SHA256SUMS
+          )
           test "$(sha256sum verified-release/versions.lock.json | cut -d' ' -f1)" = "$FP"
           docker buildx imagetools inspect "$repo:$tag" --format '{{json .Manifest}}' > manifest.json
           digest=$(jq -er '.digest' manifest.json)

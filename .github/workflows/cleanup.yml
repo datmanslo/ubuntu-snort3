@@ -22,76 +22,97 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      APPLY: ${{ inputs.apply || (github.event_name == 'push' && github.event.head_commit.message == 'Retain one current release in Snort 3.13.3.0 DAQ 3.0.29.0 series') }}
+      APPLY: ${{ inputs.apply || (github.event_name == 'push' && contains(github.event.head_commit.message, '[prune-releases]')) }}
     steps:
-      - name: Verify current release and prune superseded versions
-        shell: bash
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+      - name: Inventory releases and verify replacement
         run: |
           set -euo pipefail
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          cd "$work"
+          mkdir audit
+          cd audit
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq '[.[][]]' > releases.json
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          # Owner revised retention: one current release per matching series.
-          # Prior cleanup #2 (48993225424) verified removal of 14 interim releases.
-          # Do not remove drafts, prereleases, other Snort/DAQ versions or Git tags.
-          python3 - "$latest" <<'PY'
-          import json, re, sys
-          releases = json.load(open("releases.json"))
-          pattern = re.compile(r"snort-3\.13\.3\.0-daq-v?3\.0\.29\.0-11-(\d+)")
-          series = [r for r in releases if pattern.fullmatch(r["tag_name"]) and not r["draft"] and not r["prerelease"]]
-          if not series:
-              raise SystemExit("No matching releases")
-          keep = max(series, key=lambda r: int(pattern.fullmatch(r["tag_name"]).group(1)))
-          if keep["tag_name"] != sys.argv[1]:
-              raise SystemExit("Newest series release is not repository latest; refusing cleanup")
-          assets = {a["name"] for a in keep["assets"]}
-          if not {"publication-complete.json", "SHA256SUMS", "versions.lock.json"} <= assets:
-              raise SystemExit("Current release is not fully published")
-          if keep.get("immutable"):
-              print("Current release is immutable")
-          with open("keep.txt","w") as f:
-              print(keep["tag_name"],file=f)
-          with open("candidates.txt","w") as f:
-              for r in series:
-                  if r["id"] != keep["id"]:
-                      if r.get("immutable"):
-                          raise SystemExit("Immutable candidate: " + r["tag_name"])
-                      print(r["tag_name"],file=f)
-          print("Protected:",keep["tag_name"])
-          PY
-          keep=$(cat keep.txt)
-          run=${keep##*-}
-          mkdir keep
-          gh release download "$keep" --repo "$GITHUB_REPOSITORY" --dir keep
-          (cd keep && sha256sum --strict -c SHA256SUMS)
-          jq -e --arg tag "$keep" '.release == $tag and (.image_digest | test("^sha256:[0-9a-f]{64}$"))' keep/publication-complete.json
-          test "$(sha256sum keep/versions.lock.json | cut -d' ' -f1)" = "$(jq -er .fingerprint keep/publication-complete.json)"
+          [[ "$latest" =~ ^snort-([0-9.]+)-daq-v[0-9.]+-[0-9]+-([0-9]+)$ ]]
+          version="${BASH_REMATCH[1]}-1+ubuntu26.04.${BASH_REMATCH[2]}"
+          echo "$latest" > keep.txt
+          gh release download "$latest" --dir keep
+          cd keep
+          if [[ -e SHA256SUMS.sigstore.json || -e provenance.jsonl ]]; then
+            workflow="$GITHUB_REPOSITORY/.github/workflows/build-and-publish.yml"
+            cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/$workflow@refs/heads/main" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+            gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" --bundle provenance.jsonl --signer-workflow "$workflow"
+          else
+            test "$latest" = snort-3.13.3.0-daq-v3.0.29.0-12-104
+          fi
+          sha256sum --strict -c SHA256SUMS
+          jq -e --arg tag "$latest" --arg fp "$(sha256sum versions.lock.json | cut -d' ' -f1)" '.release == $tag and .fingerprint == $fp and (.image_digest | test("^sha256:[0-9a-f]{64}$"))' publication-complete.json
           for arch in amd64 arm64; do
             for pkg in snort3 snort3-dev snort3-dbgsym; do
-              file="${pkg}_3.13.3.0-1+ubuntu26.04.${run}_${arch}.deb"
-              test -s "keep/$file"
-              grep -F "  $file" keep/SHA256SUMS
-              test "$(dpkg-deb -f "keep/$file" Package)" = "$pkg"
-              test "$(dpkg-deb -f "keep/$file" Architecture)" = "$arch"
-              test "$(dpkg-deb -f "keep/$file" Version)" = "3.13.3.0-1+ubuntu26.04.$run"
+              file="${pkg}_${version}_${arch}.deb"
+              grep -Fx "$(sha256sum "$file")" SHA256SUMS
+              test "$(dpkg-deb -f "$file" Package)" = "$pkg"
+              test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
+              test "$(dpkg-deb -f "$file" Version)" = "$version"
             done
           done
-          while IFS= read -r tag; do
-            [[ "$tag" =~ ^snort-3\.13\.3\.0-daq-v?3\.0\.29\.0-11-[0-9]+$ ]]
-            test "$tag" != "$keep"
-            test "${tag##*-}" -lt "$run"
-            echo "Eligible: $tag"
-            if [[ "$APPLY" == true ]]; then
-              test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$keep"
-              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
-              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
-              echo "Deleted and verified: $tag"
+      - name: Dry run
+        run: |
+          set -euo pipefail
+          cd audit
+          git -C .. grep -h -E 'snort-|snort3.*deb' HEAD -- > references || test $? = 1
+          for channel in apt-testing apt-stable; do
+            if jq -e --arg t "$channel" 'any(.[]; .tag_name == $t)' releases.json >/dev/null; then
+              gh release download "$channel" -p Packages -O - >> references
             fi
+          done
+          python3 - <<'PY'
+          import json, re
+          releases = json.load(open("releases.json"))
+          latest = open("keep.txt").read().strip()
+          refs = open("references").read() + str([r["body"] for r in releases])
+          prefix = latest.split("-daq-")[0] + "-daq-"
+          pattern = re.compile(re.escape(prefix) + r"v[0-9.]+-\d+-(\d+)")
+          eligible = []
+          for r in releases:
+              tag = r["tag_name"]
+              assets = {a["name"] for a in r["assets"]}
+              print(tag, sorted(assets))
+              match = pattern.fullmatch(tag)
+              if not match or r["draft"] or r["prerelease"] or r.get("immutable"):
+                  print("Keep other version or protected release", tag)
+                  continue
+              if not {"publication-complete.json","SHA256SUMS","versions.lock.json"} <= assets:
+                  print("Keep incomplete or legacy release", tag)
+                  continue
+              eligible.append((int(match[1]), tag, assets))
+          eligible.sort(reverse=True)
+          assert eligible[0][1] == latest
+          with open("candidates.txt","w") as out:
+              for i, (run, tag, assets) in enumerate(eligible):
+                  if i < 2 or run >= eligible[0][0] or tag in refs or any(a in refs for a in assets if a.endswith(".deb")):
+                      print("Keep current, rollback or referenced",tag)
+                  elif all(a in eligible[0][2] or re.fullmatch(r"snort3(?:-dev|-dbgsym)?_[0-9.+-]+ubuntu26\.04\.\d+_(?:amd64|arm64)\.deb", a) for a in assets):
+                      print("Superseded",tag)
+                      print(tag,file=out)
+                  else:
+                      print("Keep unique assets",tag)
+          PY
+      - name: Apply verified dry run and preserve Git tags
+        if: env.APPLY == 'true'
+        run: |
+          set -euo pipefail
+          cd audit
+          keep=$(cat keep.txt)
+          while IFS= read -r tag; do
+            test "$tag" != "$keep"
+            test "${tag##*-}" -lt "${keep##*-}"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$keep"
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > current.json
+            jq -e --slurpfile now current.json 'any(.[]; .id == $now[0].id and .updated_at == $now[0].updated_at and [.assets[].id] == [$now[0].assets[].id])' releases.json
+            gh release delete "$tag" --yes
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+            echo "Deleted and verified: $tag"
           done < candidates.txt
-          if [[ "$APPLY" == true ]]; then
-            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg keep "$keep" '[.[][] | select(.draft == false and .prerelease == false and (.tag_name | test("^snort-3\\.13\\.3\\.0-daq-v?3\\.0\\.29\\.0-11-[0-9]+$"))) | .tag_name] == [$keep]'
-          fi
-          echo "Cleanup mode: $APPLY"
-          echo "Candidate count: $(wc -l < candidates.txt)"

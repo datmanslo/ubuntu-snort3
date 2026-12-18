@@ -164,7 +164,7 @@ CI checks every six hours and skips scheduled builds when the resolved version m
 
 ## Release verification
 
-[Run 104](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50190694308) passed native split install, removal, purge, synthetic runtime upgrade and six package checksums on amd64 and arm64. The next build also upgrades all three split packages together using a synthetic earlier version. Historical migrations remain deferred.
+[Run 104](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50190694308) passed native split install, removal, purge, synthetic runtime upgrade and six package checksums on amd64 and arm64. [Run 105](https://github.com/datmanslo/ubuntu-snort3/actions/runs/50198782293) passed coordinated synthetic split upgrades, conffile preservation, purge and ELF checks on both architectures. Trivy blocked publication on both runners due to Ubuntu and Pebble findings. Historical migrations remain deferred.
 
 Trivy scans each tested runtime image and produces a CycloneDX inventory. Fixable HIGH and CRITICAL findings or scanner failures block publication. Review remaining findings when updating the base image. The six-hour resolver detects changes to the Ubuntu digest and upstream releases. The SBOM describes the runtime image and may omit source-built components.
 
@@ -178,3 +178,24 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "htt
 gh attestation verify SHA256SUMS --repo "$repo" --bundle provenance.jsonl --signer-workflow "$workflow"
 sha256sum --strict -c SHA256SUMS
 ```
+
+## Signed APT channels for Ubuntu 26.04
+
+The Signed APT channels workflow publishes a flat index containing amd64 and arm64 packages. Each Filename points directly to a versioned release. Testing advances first. Both native runners must install that version from testing and validate Snort before stable receives identical signed metadata. The first publication requires a dedicated ASCII-armored OpenPGP signing key in the Actions secret APT_SIGNING_KEY, its optional APT_SIGNING_PASSPHRASE and the uppercase full primary fingerprint in the variable APT_SIGNING_FINGERPRINT. Distribute the fingerprint independently.
+
+After a successful stable publication, set EXPECTED_FINGERPRINT to that trusted value. Use apt-testing in place of apt-stable to opt in to testing. Install the matching libdaq3 and libdaq3-modules from [LibDAQ releases](https://github.com/datmanslo/libdaq-builder/releases) first. Use the tag and checksum manifest digest in the verified versions.lock.json. Verify the digest of the LibDAQ SHA256SUMS before checking the two native packages against it.
+
+```bash
+set -euo pipefail
+base=https://github.com/datmanslo/ubuntu-snort3/releases/download
+channel=apt-stable
+curl -fsSL "$base/$channel/snort3.gpg" -o snort3.gpg
+test "$(gpg --show-keys --with-colons snort3.gpg | awk -F: '$1=="fpr" {print $10; exit}')" = "${EXPECTED_FINGERPRINT:?}"
+sudo install -Dm644 snort3.gpg /etc/apt/keyrings/snort3.gpg
+echo "deb [signed-by=/etc/apt/keyrings/snort3.gpg,$EXPECTED_FINGERPRINT] $base/ $channel/" | sudo tee /etc/apt/sources.list.d/snort3.list
+sudo apt-get update --error-on=any
+sudo apt-get install snort3
+snort --version
+```
+
+Install snort3-dev or snort3-dbgsym alongside the same runtime version if needed. For upgrades, check the matching DAQ revision first and upgrade all installed Snort packages together. Back up /etc/snort and validate the configuration before restarting capture. For rollback, dispatch Signed APT channels with the retained signed release tag. The same native gates run again. Restore that release's DAQ and request its explicit package versions with apt-get install --allow-downgrades. Keep both channel targets and a previous working release. Cleanup leaves Git tags intact.
